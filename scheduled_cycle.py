@@ -125,12 +125,20 @@ def coordinate(root:Path,now:datetime,*,run_recovery,run_scan):
                 data['reason']='AUTHENTICATED_ROBINHOOD_COLLECTOR_NOT_DELIVERING_NEW_BATCH'
                 data['collector_alert']=True
                 data['required_action']='CONNECTED_COLLECTOR_MUST_FETCH_PUBLISH_AND_TRIGGER_RECOVERY'
-                provider=load(state/'server_collector_health.json',{})
-                if provider.get('status')=='PROVIDER_EVIDENCE_INCOMPLETE':
-                    data['reason']='SERVER_PROVIDER_EVIDENCE_INCOMPLETE'
-                    data['server_provider_blockers']=list(provider.get('blockers') or [])
-                    data['server_provider_checked_at_utc']=provider.get('generated_at_utc')
-                    data['required_action']='FIX_PROVIDER_ACCESS_AND_ADD_VERIFIED_CASH_INDEX_SPOT_BEFORE_NEW_SCAN'
+                bridge=load(state/'option_001_bridge_health.json',{})
+                if bridge.get('adapter')=='OPTION_001_READ_ONLY_RESEARCH_BRIDGE':
+                    data['reason']=bridge.get('reason','OPTION_001_SHARED_BATCH_NOT_READY')
+                    data['shared_provider']='OPTION_001_RESEARCH_READ_ONLY'
+                    data['bridge_checked_at_utc']=bridge.get('checked_at_utc')
+                    data['bridge_status']=bridge.get('status')
+                    data['required_action']='NEW_AUTHENTICATED_OPTION_001_RESEARCH_BATCH_REQUIRED_AT_SANDBOX_CHECKPOINT'
+                else:
+                    provider=load(state/'server_collector_health.json',{})
+                    if provider.get('status')=='PROVIDER_EVIDENCE_INCOMPLETE':
+                        data['reason']='SERVER_PROVIDER_EVIDENCE_INCOMPLETE'
+                        data['server_provider_blockers']=list(provider.get('blockers') or [])
+                        data['server_provider_checked_at_utc']=provider.get('generated_at_utc')
+                        data['required_action']='FIX_PROVIDER_ACCESS_AND_ADD_VERIFIED_CASH_INDEX_SPOT_BEFORE_NEW_SCAN'
             else:
                 data['collector_alert']=False
         atomic(state/'scheduled_cycle_latest.json',data)

@@ -52,9 +52,20 @@ def run(root,frames,now,calendar_status='CLEAR'):
         maximum_loss=D(pos['maximum_loss_usd'])
         max_profit=D(pos['maximum_profit_usd'])
         ct=now.astimezone(CT).time()
-        reason=('MANDATORY_TIME_EXIT' if ct>=EXIT_TIME else
-                'HALF_MAX_LOSS' if pnl<=-maximum_loss*D('.5') else
-                'TAKE_PROFIT_50_PERCENT' if pnl>=max_profit*D('.5') else None)
+        # OPTION-001 manager is authoritative for profit/stop management;
+        # Sandbox keeps its original 14:25 CT exit cutoff and BWB entry rules.
+        try:
+            from shared_barney_policy import decide_bwb
+            action=decide_bwb(pos,close_cash,now)
+            reason=('MANDATORY_TIME_EXIT' if ct>=EXIT_TIME else
+                    action.reason_code if action.action=='CLOSE' else None)
+            pos['shared_management_policy']='OPTION_001_POSITION_MANAGER'
+        except (ImportError,ValueError,KeyError,TypeError,ArithmeticError) as exc:
+            # Exit safety must remain available even if the adapter breaks.
+            reason=('MANDATORY_TIME_EXIT' if ct>=EXIT_TIME else
+                    'HALF_MAX_LOSS' if pnl<=-maximum_loss*D('.5') else
+                    'TAKE_PROFIT_50_PERCENT' if pnl>=max_profit*D('.5') else None)
+            pos['shared_management_policy']='SANDBOX_SAFE_FALLBACK_'+type(exc).__name__
         if reason:
             pos.update(status='CLOSED',closed_at=iso(now),realized_pnl_usd=pos['unrealized_pnl_usd'],
                        exit_reason=reason,closing_cashflow_usd=str(close_cash))

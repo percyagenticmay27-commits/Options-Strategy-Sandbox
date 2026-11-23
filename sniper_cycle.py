@@ -78,8 +78,16 @@ def run(root,payload,now,*,close_all=False):
    stop=D(pos['maximum_loss_usd'])*D('.5')
    # Physical settlement / assignment cannot be simulated as cash. Close
    # before expiry with verified live quotes, fail closed otherwise.
-   reason=forced or ('TAKE_PROFIT' if pnl>=profit_target else
+   try:
+    from shared_barney_policy import decide_sniper
+    action=decide_sniper(pos,closing_credit,now)
+    reason=forced or (action.reason_code if action.action=='CLOSE' else None)
+    pos['shared_management_policy']='OPTION_001_POSITION_MANAGER'
+   except (ImportError,ValueError,TypeError,KeyError,ArithmeticError) as exc:
+    # Retain a tested risk-reducing fallback; never assume quotes are valid.
+    reason=forced or ('TAKE_PROFIT' if pnl>=profit_target else
            'HALF_MAX_LOSS' if pnl<=-stop else None)
+    pos['shared_management_policy']='SANDBOX_SAFE_FALLBACK_'+type(exc).__name__
    if reason:
     pos.update(status='CLOSED',closed_at=iso(now),exit_reason=reason,exit_pending=False,
                closing_credit=str(closing_credit),realized_pnl_usd=str(pnl.quantize(D('.01'))))

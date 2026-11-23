@@ -209,6 +209,25 @@ def execute_scan(root,now,snapshots,session,calendar,bwb_snapshots=None):
     # Append independent BWB higher-timeframe/volume-by-bar context from the
     # same *verified* provider payload, without changing Low Delta signals.
     report=forward_cycle(root,frames,now,status,source=SOURCE)
+    # Sandbox-only OPTION-001 paper execution comparison. The OPTION-001
+    # source tree is import-only; its state/ledgers are never opened for writes.
+    # No same-timestamp quote retries or fabricated fills on stale evidence.
+    try:
+        import sys
+        option_src='/home/tradebot/Trade-Option-Bot/src'
+        if option_src not in sys.path:sys.path.insert(0,option_src)
+        from shared_paper_execution import cycle as shared_paper_cycle
+        shared=shared_paper_cycle(root,frames,chosen or {},now,allow_entries=status=='FRESH')
+        report['option001_style_comparison']={
+            'status':shared['status'],'books':shared.get('books',{}),
+            'new_paper_events':len(shared.get('new_events',[])),
+            'source':'OPTION_001_READ_ONLY_SHARED_VERIFIERS_AND_MANAGER',
+            'ledger_dir':'state/option001_style','paper_only':True,
+            'option_001_mutations':0,'broker_submissions':0}
+    except (ImportError,ValueError,TypeError,KeyError,ArithmeticError,OSError) as exc:
+        report['option001_style_comparison']={
+            'status':'DATA_UNAVAILABLE','reason':type(exc).__name__,
+            'paper_only':True,'broker_submissions':0,'option_001_mutations':0}
     # BWB can consume a separately verified and newly refreshed read-only
     # research snapshot. It is not constrained by Low Delta's UP-only gate.
     bwb_chosen=(choose_snapshot(bwb_snapshots or [],now) if bwb_snapshots else None) or chosen

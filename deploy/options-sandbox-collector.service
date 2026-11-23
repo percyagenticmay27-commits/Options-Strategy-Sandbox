@@ -1,15 +1,16 @@
 [Unit]
-Description=Strategy B read-only Alpaca provider preflight and collector health
+Description=Strategy B read-only OPTION-001 research bridge and independent Sandbox scan
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
 WorkingDirectory=%h/Options-Strategy-Sandbox
-EnvironmentFile=/etc/trade-option-bot.env
-ExecStart=/usr/bin/python3 %h/Options-Strategy-Sandbox/server_collector.py
+Environment=PYTHONPATH=%h/Trade-Option-Bot/src
+# Reads OPTION-001 results but NEVER starts the Option Bot or writes to its repo.
+# This unit is triggered by the UNCHANGED Sandbox collector timer.
+ExecStart=/usr/bin/python3 %h/Options-Strategy-Sandbox/option_001_bridge.py
 TimeoutStartSec=90s
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
-

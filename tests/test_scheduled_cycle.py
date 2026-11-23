@@ -97,6 +97,19 @@ class ScheduledCycleTests(unittest.TestCase):
   assert request['status']=='PENDING_CONNECTOR_REFRESH'
   assert request['requested_at_utc']==iso(NOW)
   self.recover.assert_not_called()
+ def test_watchdog_shows_option_bridge_wait_not_obsolete_alpaca_opra_blocker(self):
+  coordinate(self.root,NOW,run_recovery=self.recover,run_scan=self.scan)
+  atomic(self.root/'state/option_001_bridge_health.json',{
+   'adapter':'OPTION_001_READ_ONLY_RESEARCH_BRIDGE','status':'WAIT',
+   'reason':'OPTION_001_RESEARCH_BATCH_STALE','checked_at_utc':iso(NOW+timedelta(minutes=2))})
+  atomic(self.root/'state/server_collector_health.json',{
+   'status':'PROVIDER_EVIDENCE_INCOMPLETE','blockers':['OBSOLETE_OPRA_REASON']})
+  r=coordinate(self.root,NOW+timedelta(minutes=3),run_recovery=self.recover,run_scan=self.scan)
+  assert r['reason']=='OPTION_001_RESEARCH_BATCH_STALE'
+  assert r['shared_provider']=='OPTION_001_RESEARCH_READ_ONLY'
+  assert 'server_provider_blockers' not in r
+  self.recover.assert_not_called()
+
  def test_watchdog_shows_actual_server_provider_blockers(self):
   coordinate(self.root,NOW,run_recovery=self.recover,run_scan=self.scan)
   atomic(self.root/'state/server_collector_health.json',{
