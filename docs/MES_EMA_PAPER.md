@@ -41,10 +41,18 @@ Existing Sandbox options books and OPTION-001 are not changed.
 Robinhood offers MES in its trading product, but this session's Robinhood
 connector exposes no MES quote/history tools. The user approved another MES
 feed while keeping ALL trades local and simulated. Massive returned
-NOT_ENTITLED for MES. IBKR was reauthenticated successfully; its version
-endpoint works but MES instrument lookups still return service error -32400.
-This is an unresolved provider lookup, not a strategy rejection. No verified
-MES contract, live quote or real-data paper fill is claimed at installation.
+NOT_ENTITLED for MES. On November 27, 2026, IBKR account summary, MES contract
+search, the futures ladder, history and quotes all succeeded after earlier
+service error -32400. The exact cause of that service failure is unconfirmed.
+The December 2026 CME MES contract resolved to provider ID 815824257.
+950 native five-minute bars were retrieved, with history delay reported as
+600 seconds. The snapshot status was FROZEN_DELAYED; bid/ask had no original
+quote timestamp. This verifies delayed data access, not a real-time feed.
+Runtime evidence is retained separately in state/mes_ibkr_diagnostic_capture.json
+and state/mes_ema_provider_health.json. Captured prices are not trading inputs:
+no delayed quote is relabeled live and no backdated paper fills are created.
+A continuous real-time collector and verified bid/ask timestamps remain needed
+for the configured monetary-stop simulation. The timer is only a local reader.
 
 `state/mes_ema_research.json` accepts normalized IBKR_MARKET_DATA evidence.
 A collector must resolve MES, select the actual nonexpired CME contract,
