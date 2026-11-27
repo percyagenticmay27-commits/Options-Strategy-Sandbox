@@ -98,6 +98,6 @@ def ema_250_450(symbol,indicators,bars,now):
   out.update(status='WAIT',reason='DIRECTIONAL_PRICE_VWAP_CROSS_NOT_CONFIRMED');return out
  out['evidence']['vwap_cross_bar']=today[crosses[-1]].timestamp.isoformat()
  out.update(status='SIGNAL_OBSERVED',reason='EMA_BIAS_OPENING_RANGE_CLOSE_BREAK_AND_VWAP_CROSS',
-   candidate_option_types=['put'] if bullish else ['call'],
-   strategies=['PUT_CREDIT_SPREAD'] if bullish else ['CALL_CREDIT_SPREAD'])
+   trade_side='BUY' if bullish else 'SELL',
+   strategies=['MES_LONG'] if bullish else ['MES_SHORT'])
  return out

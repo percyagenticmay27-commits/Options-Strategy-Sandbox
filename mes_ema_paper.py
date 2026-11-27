@@ -181,6 +181,8 @@ def cycle(root=ROOT,now=None,allow_entries=True):
   book=load(state/'mes_ema_paper_ledger.json',new_book(config))
   doc=load(state/'mes_ema_research.json',{})
   report=evaluate(book,doc,config,now,allow_entries=allow_entries)
+  if report.get('reason')=='MES_PROVIDER_REQUIRED':
+   report['provider_health']=load(state/'mes_ema_provider_health.json',{})
   book['performance']=performance(book);book['updated_at']=now.isoformat();report['performance']=book['performance']
   atomic(state/'mes_ema_paper_ledger.json',book);atomic(state/'mes_ema_latest.json',report)
   atomic(state/'mes_ema_refresh_request.json',dict(status='PENDING_MES_DATA' if report['status']=='DATA_UNAVAILABLE' else 'NO_REQUEST',
