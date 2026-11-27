@@ -1,0 +1,183 @@
+"""Delayed MES bar replay only; never quotes, live fills, or broker orders."""
+from __future__ import annotations
+import argparse
+import fcntl
+import hashlib
+import json
+from datetime import datetime, timedelta, time, timezone
+from decimal import Decimal as D
+from pathlib import Path
+import exchange_calendars as xc
+from ema_or_vwap_signal import Bar, ema_250_450
+from mes_ema_paper import CT, ts, number, trail_floor, DEFAULTS
+from forward_paper import atomic, load
+
+ROOT=Path(__file__).resolve().parent
+MODE='DELAYED_BAR_REPLAY_ESTIMATE'
+POLICY='NEXT_BAR_OPEN_STOP_FIRST_GAPS_AT_OPEN_TRAIL_AT_CLOSE'
+LIMITATIONS=[
+ 'Five-minute OHLC cannot reconstruct intrabar order, executable bid/ask, slippage or fees.',
+ 'Stops use previously established levels; adverse gaps fill at bar open.',
+ 'Trailing updates use completed closes only, effective on the following bar.',
+ 'Results are replay estimates and excluded from live-feed paper-book performance.',
+ 'Cash-session calendar restricts research hours; early-close exit is five minutes before cash close.'
+]
+
+def native_rows(capture,now):
+ if capture.get('source')!='IBKR_MARKET_DATA' or capture.get('paper_only') is not True or capture.get('order_submission_enabled') is not False:
+  raise ValueError('IBKR_PAPER_CAPTURE_REQUIRED')
+ c=capture['contract'];h=capture['history']
+ if c.get('exchange')!='CME' or not str(c.get('symbol','')).startswith('MES') or not c.get('contract_id'):
+  raise ValueError('DATED_CME_MES_REQUIRED')
+ if h.get('chart_step')!=300 or not isinstance(h.get('delayed'),(int,float)) or h['delayed']<0:
+  raise ValueError('FIVE_MINUTE_HISTORY_AND_DELAY_REQUIRED')
+ keys=['time','open','high','low','close','volume']
+ if len({len(h[k]) for k in keys})!=1:raise ValueError('HISTORY_ARRAY_LENGTH_MISMATCH')
+ cal=xc.get_calendar('XNYS')
+ rows=[];previous=None
+ for values in zip(*(h[k] for k in keys)):
+  stamp=ts(values[0])
+  if previous is not None and stamp<=previous:raise ValueError('BAR_TIMESTAMPS_NOT_INCREASING')
+  previous=stamp
+  if stamp.second or stamp.microsecond or stamp.minute%5:raise ValueError('BAR_GRID_INVALID')
+  if stamp+timedelta(minutes=5)>now-timedelta(seconds=h['delayed']):continue
+  date=stamp.astimezone(CT).date().isoformat()
+  if not cal.is_session(date):continue
+  opened=cal.session_open(date).to_pydatetime();closed=cal.session_close(date).to_pydatetime()
+  if not opened<=stamp<closed:continue
+  o,hi,lo,cl=[number(x) for x in values[1:5]]
+  vol=number(values[5])
+  if vol<0 or vol!=int(vol) or min(o,hi,lo,cl)<=0 or lo>min(o,cl) or hi<max(o,cl) or hi<lo:
+   raise ValueError('INVALID_OHLCV')
+  if any(x%D('.25') for x in [o,hi,lo,cl]):raise ValueError('PRICE_OFF_MES_TICK')
+  rows.append(Bar(stamp,o,hi,lo,cl,int(vol)))
+ return c,h,rows,cal
+
+def manage(position,bar,cutoff):
+ """Return an estimated close or None. No favorable intrabar ordering."""
+ sign=D(1) if position['direction']=='BULLISH' else D(-1)
+ entry=number(position['entry_price'])
+ stop=entry+sign*number(position['stop_pnl_usd'])/D(5)
+ reason=None;fill=None
+ if bar.timestamp>=cutoff:
+  reason='REPLAY_TIME_EXIT';fill=bar.open
+ elif (bar.open<=stop if sign==1 else bar.open>=stop):
+  reason='REPLAY_STOP_GAP';fill=bar.open
+ elif (bar.low<=stop if sign==1 else bar.high>=stop):
+  reason='REPLAY_TRAIL_STOP' if position['trailing_active'] else 'REPLAY_HARD_STOP';fill=stop
+ elif number(position['opening_range_low'])<=bar.open<=number(position['opening_range_high']) and number(position['opening_range_low'])<=bar.close<=number(position['opening_range_high']):
+  reason='REPLAY_FULL_BODY_RANGE_RETURN';fill=bar.close
+ elif bar.timestamp+timedelta(minutes=5)>=cutoff:
+  reason='REPLAY_TIME_EXIT';fill=bar.close
+ if reason:
+  return dict(position,status='CLOSED_ESTIMATE',exit_price=str(fill),
+   closed_market_at=(bar.timestamp if reason in ['REPLAY_STOP_GAP','REPLAY_TIME_EXIT'] and bar.timestamp>=cutoff else bar.timestamp+timedelta(minutes=5)).isoformat(),
+   exit_bar_start=bar.timestamp.isoformat(),exit_time_precision='BAR_ONLY_NOT_EXECUTION_TIMESTAMP',
+   exit_reason=reason,estimated_gross_pnl_usd=str((fill-entry)*sign*5),net_pnl_usd=None)
+ pnl=(bar.close-entry)*sign*5
+ peak=max(number(position['peak_close_pnl_usd']),pnl)
+ position.update(peak_close_pnl_usd=str(peak),stop_pnl_usd=str(max(number(position['stop_pnl_usd']),trail_floor(peak,DEFAULTS))),
+  trailing_active=peak>=50,last_mark=str(bar.close),estimated_open_gross_pnl_usd=str(pnl))
+ return None
+
+def replay(capture,day,now=None):
+ now=now or datetime.now(timezone.utc)
+ c,h,rows,cal=native_rows(capture,now)
+ if day>now.astimezone(CT).date().isoformat():raise ValueError('FUTURE_REPLAY_DATE')
+ if c['last_trading_date']<=day.replace('-',''):raise ValueError('CONTRACT_EXPIRY_NOT_VALID_FOR_REPLAY')
+ if not cal.is_session(day):raise ValueError('NO_CASH_SESSION')
+ opened=cal.session_open(day).to_pydatetime();closed=cal.session_close(day).to_pydatetime()
+ cutoff=min(closed-timedelta(minutes=5),datetime.combine(opened.astimezone(CT).date(),time(14,55),CT))
+ entry_end=min(datetime.combine(opened.astimezone(CT).date(),time(11),CT),cutoff)
+ today=[b for b in rows if b.timestamp.astimezone(CT).date().isoformat()==day]
+ if not today:raise ValueError('REPLAY_SESSION_BARS_UNAVAILABLE')
+ if today[0].timestamp!=opened or any(b.timestamp-a.timestamp!=timedelta(minutes=5) for a,b in zip(today,today[1:])):
+  raise ValueError('REPLAY_SESSION_GRID_INCOMPLETE')
+ prior=[b for b in rows if b.timestamp<opened]
+ position=None;pending=None;completed=[];used=set();decisions=[];entries=0;prefix=list(prior)
+ for bar in today:
+  # A prior completed candle authorizes a NEXT-bar open, never its own close.
+  if pending and position is None and bar.timestamp<cutoff and bar.timestamp<=entry_end:
+   ev=pending['evidence'];key=str(c['contract_id'])+':'+pending['direction']+':'+ev['range_break_bar']
+   if key not in used and entries<2:
+    position=dict(status='OPEN_ESTIMATE',contract_id=str(c['contract_id']),contract_month=c['contract_month'],
+     quantity=1,direction=pending['direction'],entry_price=str(bar.open),opened_market_at=bar.timestamp.isoformat(),
+     signal_market_at=pending['at'],signal_evidence=ev,opening_range_low=ev['opening_range_low'],
+     opening_range_high=ev['opening_range_high'],stop_pnl_usd='-100',peak_close_pnl_usd='0',trailing_active=False)
+    used.add(key);entries+=1
+  pending=None
+  exited=False
+  if position:
+   done=manage(position,bar,cutoff)
+   if done:completed.append(done);position=None;exited=True
+  prefix.append(bar)
+  bar_end=bar.timestamp+timedelta(minutes=5)
+  if position is None and not exited and entries<2 and bar_end<=entry_end and bar_end<cutoff:
+   signal=ema_250_450('MES-'+c['contract_month'],None,prefix,bar_end)
+   decisions.append(dict(market_at=bar_end.isoformat(),status=signal['status'],reason=signal['reason'],direction=signal['direction'],evidence=signal['evidence']))
+   if signal['status']=='SIGNAL_OBSERVED':pending=signal
+ vals=[number(x['estimated_gross_pnl_usd']) for x in completed]
+ wins=sum(x>0 for x in vals);losses=sum(x<0 for x in vals)
+ return dict(mode=MODE,model_policy=POLICY,paper_only=True,broker_submissions=0,order_submission_enabled=False,
+  session_date=day,processed_at=now.isoformat(),provider_delay_seconds=h['delayed'],contract_id=c['contract_id'],
+  market_data_through=(today[-1].timestamp+timedelta(minutes=5)).isoformat(),
+  cash_session_close=closed.isoformat(),mandatory_exit=cutoff.isoformat(),warmup_bars=len(prior),
+  status='REPLAY_COMPLETE' if today[-1].timestamp+timedelta(minutes=5)>=closed else 'DELAYED_SESSION_IN_PROGRESS',
+  completed=completed,open_estimate=position,pending_signal=pending,decisions=decisions,limitations=LIMITATIONS,
+  performance=dict(closed=len(vals),wins=wins,losses=losses,flat=sum(v==0 for v in vals),
+   estimated_win_rate_pct=str(D(100)*wins/len(vals)) if vals else None,
+   estimated_gross_pnl_usd=str(sum(vals,D(0))),net_pnl_usd=None))
+
+def run(source,day,root=ROOT,now=None):
+ root=Path(root);state=root/'state';state.mkdir(parents=True,exist_ok=True)
+ capture=json.loads(Path(source).read_text())
+ now=now or datetime.now(timezone.utc)
+ native_rows(capture,now)  # Validate BEFORE merging; never hide malformed arrays.
+ h=capture['history']
+ indices=[i for i,t in enumerate(h['time']) if ts(t)+timedelta(minutes=5)<=now-timedelta(seconds=h['delayed'])]
+ keys=['time','open','high','low','close','volume']
+ capture=dict(capture,history=dict(h,**{k:[h[k][i] for i in indices] for k in keys}))
+ # Lock input and journal together. Pin warmup and completed bars so a rolling
+ # 950-bar response cannot repaint past EMA decisions or duplicate trades.
+ with (state/'mes_delayed_replay.lock').open('a+') as lock:
+  fcntl.flock(lock,fcntl.LOCK_EX)
+  key=str(capture['contract']['contract_id'])+':'+day
+  safe=str(capture['contract']['contract_id'])
+  if not safe.isdigit() or len(day)!=10:raise ValueError('REPLAY_KEY_INVALID')
+  seed_path=state/'mes_delayed_replay_inputs'/(safe+'-'+day+'.json')
+  seed=load(seed_path,None)
+  if seed:
+   if seed['contract']!=capture['contract']:raise ValueError('REPLAY_CONTRACT_METADATA_CHANGED')
+   keys=['time','open','high','low','close','volume']
+   old={row[0]:list(row) for row in zip(*(seed['history'][k] for k in keys))}
+   incoming=list(zip(*(capture['history'][k] for k in keys)))
+   # Reject any correction to an already pinned completed bar.
+   for row in incoming:
+    if row[0] in old and any(number(a)!=number(b) for a,b in zip(old[row[0]][1:],row[1:])):
+     raise ValueError('REPLAY_HISTORY_REVISION_REQUIRES_REVIEW')
+    if row[0] not in old and ts(row[0])>ts(seed['history']['time'][-1]):
+     old[row[0]]=list(row)
+   merged=sorted(old.values(),key=lambda row:ts(row[0]))
+   capture=dict(capture,history=dict(capture['history'],**{k:[row[i] for row in merged] for i,k in enumerate(keys)}))
+  result=replay(capture,day,now)
+  result['input_sha256']=hashlib.sha256(json.dumps(dict(contract=capture['contract'],history=capture['history']),sort_keys=True).encode()).hexdigest()
+  path=state/'mes_delayed_replay_journal.json'
+  journal=load(path,dict(mode=MODE,paper_only=True,broker_submissions=0,sessions={}))
+  prior=journal['sessions'].get(key)
+  result['revision']=prior.get('revision',1)+(prior['input_sha256']!=result['input_sha256']) if prior else 1
+  journal['sessions'][key]=result
+  seed_path.parent.mkdir(parents=True,exist_ok=True)
+  atomic(seed_path,capture)
+  atomic(path,journal);atomic(state/'mes_delayed_replay_latest.json',result)
+ return result
+
+if __name__=='__main__':
+ p=argparse.ArgumentParser();p.add_argument('--input',type=Path,default=ROOT/'state/mes_ibkr_diagnostic_capture.json');p.add_argument('--date',default=datetime.now(CT).date().isoformat())
+ a=p.parse_args()
+ try:
+  r=run(a.input,a.date)
+  print(json.dumps({k:r[k] for k in ['mode','status','session_date','market_data_through','warmup_bars','performance']}))
+ except (ValueError,KeyError,TypeError) as exc:
+  r=dict(mode=MODE,status='DATA_UNAVAILABLE',reason=str(exc),paper_only=True,broker_submissions=0,at=datetime.now(timezone.utc).isoformat())
+  atomic(ROOT/'state/mes_delayed_replay_latest.json',r)
+  print(json.dumps(r))

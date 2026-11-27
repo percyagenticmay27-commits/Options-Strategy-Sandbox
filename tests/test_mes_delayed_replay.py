@@ -1,0 +1,91 @@
+import copy
+from datetime import timedelta,datetime,timezone
+from decimal import Decimal as D
+import pytest
+from mes_delayed_replay import replay,run,manage,native_rows
+from tests.test_mes_ema_paper import feed,NOW
+
+def capture():
+ f=feed()
+ for b in f['bars']:
+  for k in ['open','high','low','close']:b[k]=str((D(b[k])/D('.25')).to_integral_value()*D('.25'))
+ return dict(source='IBKR_MARKET_DATA',paper_only=True,order_submission_enabled=False,
+  contract=dict(exchange='CME',symbol='MESZ6',contract_id=123,contract_month='202612',last_trading_date='20261218'),
+  history=dict(chart_step=300,delayed=600,time=[b['timestamp'] for b in f['bars']],
+   **{k:[b[k] for b in f['bars']] for k in ['open','high','low','close','volume']}))
+
+def append(c,stamp,p):
+ h=c['history'];h['time'].append(stamp.isoformat())
+ for k,v in [('open',p),('high',p+1),('low',p-1),('close',p),('volume',100)]:h[k].append(str(v))
+
+def test_no_entry_on_signal_candle_and_next_open_only():
+ c=capture();now=NOW+timedelta(minutes=20)
+ r=replay(c,'2026-11-24',now)
+ assert r['open_estimate'] is None and r['pending_signal']['status']=='SIGNAL_OBSERVED'
+ append(c,NOW,D('5053'))
+ r=replay(c,'2026-11-24',now)
+ assert r['open_estimate']['entry_price']=='5053'
+ assert r['open_estimate']['opened_market_at']==NOW.isoformat()
+ assert r['mode']=='DELAYED_BAR_REPLAY_ESTIMATE'
+
+def test_delay_never_bypassed():
+ c=capture()
+ _,_,rows,_=native_rows(c,NOW)
+ assert max(b.timestamp for b in rows)==NOW-timedelta(minutes=15)
+
+def test_run_is_idempotent_and_isolated(tmp_path):
+ c=capture();append(c,NOW,D('5053'))
+ p=tmp_path/'capture.json'
+ import json
+ p.write_text(json.dumps(c))
+ for _ in range(2):r=run(p,'2026-11-24',tmp_path,NOW+timedelta(minutes=20))
+ j=json.loads((tmp_path/'state/mes_delayed_replay_journal.json').read_text())
+ assert len(j['sessions'])==1 and r['revision']==1
+ assert not (tmp_path/'state/mes_ema_paper_ledger.json').exists()
+
+def position(bear=False):
+ return dict(direction='BEARISH' if bear else 'BULLISH',entry_price='5000',
+  stop_pnl_usd='-100',peak_close_pnl_usd='0',trailing_active=False,
+  opening_range_low='4900',opening_range_high='4910')
+
+def bar(o,h,l,c):
+ from ema_or_vwap_signal import Bar
+ return Bar(NOW,*map(D,map(str,[o,h,l,c])),100)
+
+def test_adverse_gap_exceeds_stop_not_fabricated_100():
+ p=position();r=manage(p,bar(4975,4990,4970,4980),NOW+timedelta(hours=5))
+ assert r['estimated_gross_pnl_usd']=='-125' and r['exit_reason']=='REPLAY_STOP_GAP'
+
+def test_stop_first_when_high_could_have_activated_trail():
+ p=position();r=manage(p,bar(5000,5020,4979,5015),NOW+timedelta(hours=5))
+ assert r['estimated_gross_pnl_usd']=='-100'
+
+def test_trailing_at_close_effective_next_bar_long_and_short():
+ for bear in [False,True]:
+  p=position(bear);b=bar(5000,5001,4989,4990) if bear else bar(5000,5011,4999,5010)
+  assert manage(p,b,NOW+timedelta(hours=5)) is None
+  assert p['stop_pnl_usd']=='0' and p['trailing_active']
+  b=bar(4990,5001,4989,4995) if bear else bar(5010,5011,4999,5005)
+  assert D(manage(p,b,NOW+timedelta(hours=5))['estimated_gross_pnl_usd'])==0
+
+def test_full_body_range_rule_no_wick_or_close_only():
+ p=position();p.update(opening_range_low='4990',opening_range_high='4995')
+ assert manage(p,bar(5000,5001,4992,4994),NOW+timedelta(hours=5)) is None
+ assert manage(p,bar(4994,4996,4992,4993),NOW+timedelta(hours=5))['exit_reason']=='REPLAY_FULL_BODY_RANGE_RETURN'
+
+def test_holiday_calendar_and_array_validation():
+ c=capture();c['history']['time'].pop()
+ with pytest.raises(ValueError,match='LENGTH'):replay(c,'2026-11-24',NOW+timedelta(minutes=20))
+ c=capture()
+ with pytest.raises(ValueError,match='NO_CASH_SESSION'):replay(c,'2026-11-26',NOW+timedelta(days=3))
+
+def test_changed_completed_bar_rejected_and_past_results_not_repainted(tmp_path):
+ import json
+ c=capture();append(c,NOW,D('5053'));p=tmp_path/'in.json';p.write_text(json.dumps(c))
+ run(p,'2026-11-24',tmp_path,NOW+timedelta(minutes=20))
+ c['history']['close'][-1]='5053.25';p.write_text(json.dumps(c))
+ with pytest.raises(ValueError,match='HISTORY_REVISION'):run(p,'2026-11-24',tmp_path,NOW+timedelta(minutes=20))
+
+def test_bad_grid_and_future_bar_cannot_create_signal():
+ c=capture();c['history']['time'][-1]=(NOW-timedelta(minutes=4)).isoformat()
+ with pytest.raises(ValueError,match='BAR_GRID'):replay(c,'2026-11-24',NOW+timedelta(minutes=20))

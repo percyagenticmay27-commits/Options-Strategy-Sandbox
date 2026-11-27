@@ -106,3 +106,52 @@ The wider Sandbox run has one pre-existing external-state failure in
 OptionBridgeTests.test_source_from_immutable_option_repo_is_compatible_at_archive_time:
 the current read-only OPTION-001 source has incomplete bars. No baseline
 source or historical ledger is edited to make that test pass.
+
+## Authorized delayed-data practice (November 27, 2026)
+
+The user accepted IBKR's reported 600-second MES delay. Run the separate
+`mes_delayed_replay.py` journal with the existing Python environment:
+
+```sh
+/home/tradebot/Trade-Option-Bot/.venv/bin/python mes_delayed_replay.py --input state/mes_ibkr_diagnostic_capture.json --date YYYY-MM-DD
+```
+
+This is DELAYED_BAR_REPLAY_ESTIMATE, not the strict live-feed paper book.
+Keep its results separate from state/mes_ema_paper_ledger.json and all options
+books. Input is actual IBKR history (chart_step 300, delay in seconds) plus
+the provider-resolved dated CME MES contract. Never use delayed bid/ask for
+an invented executable fill or set quote.delayed=false to bypass validation.
+
+For each candle, only its prefix of history is visible. Signals authorize
+the next five-minute bar's opening price, never the signal candle's own
+closing price. One contract, maximum two entries per day, same EMA250/450,
+opening-range and mandatory VWAP rules. Repeated captures upsert one
+contract/day replay, pin the original warmup, and reject changes to pinned
+completed history for review. No duplicate trade accumulation.
+
+Risk estimates: the initial stop is 20 points ($100 gross); adverse gaps
+fill at the following observed bar open. Check the previously established
+stop before any favorable move. Update the trailing stop only from completed
+closing marks, to breakeven at +$50, then +$25 each additional +$25; the
+updated stop applies to the next bar. Both open and close inside the frozen
+range authorize a closing-price exit. These are explicitly bar-model
+estimates: five-minute OHLC cannot recover tick order, spread, slippage,
+intrabar peak profit, exact exit time or fees. A real stop result may differ.
+
+Replay hours use exchange_calendars XNYS, installed in the existing Python
+runtime, for the NY cash-session definition of this strategy. Holidays are
+excluded from warmup and VWAP. For shortened sessions, this research model
+exits five minutes before the cash close; on normal days the cutoff remains
+14:55 CT. This is a conservative research-session cutoff, not a claim about
+CME Globex closing hours. The strict live-feed book is unchanged.
+
+State files: mes_delayed_replay_journal.json, mes_delayed_replay_latest.json,
+and pinned inputs in mes_delayed_replay_inputs/. Runtime data and captures
+are private deployment state and must not be published to GitHub.
+Journal performance uses estimated_gross_pnl_usd and estimated_win_rate_pct;
+net P/L remains null. Never combine these with verified executable results.
+
+The existing Sandbox collector checkpoints collect the delayed native MES
+history and invoke replay. There is no continuous quote feed; the existing
+five-second live-book timer does not collect MES data and is not used as
+proof of live or delayed stop execution.
