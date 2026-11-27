@@ -1,0 +1,100 @@
+# Sandbox MES EMA250/450 opening-range paper strategy
+
+This is a Sandbox-owned port of the EMA250/450 opening-range/VWAP strategy,
+trading one dated MES futures contract locally. It imports no OPTION-001
+source. No broker-order API or order transport exists in the new modules.
+Existing Sandbox options books and OPTION-001 are not changed.
+
+## User-confirmed rules
+
+- Native MES five-minute candles, not SPY/SPX prices or a continuous futures
+  symbol used as an executable contract. EMA250 > EMA450 gives long bias;
+  EMA250 < EMA450 gives short bias. Use at least 450 completed NY RTH bars
+  from the same dated contract; keep a consistent multiweek warmup.
+- Freeze the 08:30-08:45 CT opening-range high/low, including wicks. The
+  first subsequent completed five-minute CLOSE strictly outside the range
+  confirms a break; a wick or equality does not. Earliest entry: 08:50 CT.
+- Price must have crossed session VWAP in the same direction and remain on
+  that side at entry. Range and VWAP crosses may occur on separate candles.
+  HMA21 one hour and LIN12 are not mandatory in this initial experiment.
+- Preserve the copied shadow's entry window: start checking 08:45 CT, entries
+  through 11:00 CT, maximum two entries per day, one position of one contract.
+  No immediate reentry from the same breakout signal after a stop.
+- Initial monetary stop: -$100 gross = 20 MES points = 80 ticks. Check it
+  from executable bid/ask marks; it never waits for a candle close.
+- At +$50 gross (10 points), move stop to breakeven. At +$75 stop is +$25;
+  at +$100 stop is +$50; at +$125 stop is +$75. A $50 trail advances in
+  $25 steps and never loosens. Long/short behavior is symmetric.
+- Exit also when BOTH OPEN AND CLOSE of a completed five-minute candle are
+  inside the frozen opening range. A wick, a partial candle, or a candle
+  opening outside but only closing inside does not qualify under this rule.
+- Earliest applicable monetary stop, full-body range reentry, or time exit
+  closes the position. Intraday exit is 14:55 CT or five minutes before the
+  verified session close, whichever is earlier; no overnight holding intended.
+- Natural fills: buy at ask, sell at bid. Gaps/freshness delays can produce
+  losses beyond the $100 trigger; do not invent a stop-price fill. Dollar
+  rules and performance are gross; net P/L is null until actual fees are
+  configured. MES is $5/point, 0.25-point tick = $1.25 (CME specifications).
+
+## Provider and deployment
+
+Robinhood offers MES in its trading product, but this session's Robinhood
+connector exposes no MES quote/history tools. The user approved another MES
+feed while keeping ALL trades local and simulated. Massive returned
+NOT_ENTITLED for MES. IBKR was reauthenticated successfully; its version
+endpoint works but MES instrument lookups still return service error -32400.
+This is an unresolved provider lookup, not a strategy rejection. No verified
+MES contract, live quote or real-data paper fill is claimed at installation.
+
+`state/mes_ema_research.json` accepts normalized IBKR_MARKET_DATA evidence.
+A collector must resolve MES, select the actual nonexpired CME contract,
+request native FUT FIVE_MINS history and real-time bid/ask with original
+quote timestamps/sizes, verify contract metadata and current RTH session,
+and run:
+
+```sh
+python3 publish_mes_ema.py --input state/mes_ema_incoming.json
+```
+
+Document fields:
+
+- source: IBKR_MARKET_DATA; paper_only: true; order_submission_enabled: false
+- contract: root MES, security_type FUT, exchange CME, verified true,
+  multiplier 5, tick_size 0.25, actual dated symbol MES[HMUZ]YY,
+  provider contract_id, timezone-aware last_trading_at
+- quote: matching contract_id, timestamp, bid, ask, bid_size, ask_size,
+  delayed false (must be verified, not guessed)
+- bar_interval: 5minute; bar_contract_id: matching provider contract_id
+- bars: timestamp (bar START), open/high/low/close/volume; source values and
+  original timestamps; no interpolation; completed candles only for signals
+- session: date, verified true, open and close with timezone, honoring holidays
+
+Never label SPY or SPX prices as MES, relabel delayed quotes as realtime,
+splice expiries into a held position, or invent bars/quotes. Quotes must be
+at most 60 seconds old, and one contract must fit displayed bid/ask sizes.
+The publisher and engine retain quote-based stops even if entry history is
+missing. Out-of-order quotes cannot replace a newer held-position mark.
+
+The dedicated service/timer checks incoming evidence every five seconds
+weekdays 08:00-15:59 CT. This is a LOCAL reader, NOT a five-second authenticated
+market-data collector. It does not create new prices. Existing Sandbox
+collector checkpoints additionally attempt a MES-specific provider handoff;
+continuous fresh market-data delivery is still required for responsive stops.
+Neither collector schedule nor the original option-book entry times change.
+
+Files: mes_ema_config.json, ema_or_vwap_signal.py, mes_ema_paper.py,
+publish_mes_ema.py, deploy/mes-ema-paper.service and .timer.
+Separate runtime ledger/report/refresh files: state/mes_ema_paper_ledger.json,
+state/mes_ema_latest.json, state/mes_ema_refresh_request.json.
+The ledger starts empty; synthetic test trades live only in temporary tests.
+
+## Tests
+
+Dedicated tests cover long/short fills, $100 hard stop, activation at +$50,
+$25 ratchets, no trail loosening, wick/close-only rejection, full-body return,
+partial-candle rejection, no fake fills on stale/out-of-order quotes, no
+silent roll, native-contract checks, isolated persistence and gap accounting.
+The wider Sandbox run has one pre-existing external-state failure in
+OptionBridgeTests.test_source_from_immutable_option_repo_is_compatible_at_archive_time:
+the current read-only OPTION-001 source has incomplete bars. No baseline
+source or historical ledger is edited to make that test pass.

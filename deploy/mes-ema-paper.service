@@ -1,0 +1,12 @@
+[Unit]
+Description=Sandbox MES EMA opening-range local paper position manager
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Options-Strategy-Sandbox
+ExecStart=/usr/bin/python3 %h/Options-Strategy-Sandbox/mes_ema_paper.py
+TimeoutStartSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true

@@ -1,0 +1,26 @@
+{
+  "strategy_id": "SANDBOX_MES_EMA250_450_OR15_VWAP_V1",
+  "enabled": true,
+  "paper_only": true,
+  "broker_execution_enabled": false,
+  "order_submission_enabled": false,
+  "quantity": 1,
+  "starting_capital_usd": "5000",
+  "hard_stop_usd": "100",
+  "trailing_activation_usd": "50",
+  "trailing_distance_usd": "50",
+  "trailing_step_usd": "25",
+  "range_reentry_rule": "BOTH_OPEN_AND_CLOSE_INSIDE",
+  "point_value_usd": "5",
+  "tick_size": "0.25",
+  "entry_start_ct": "08:45",
+  "entry_end_ct": "11:00",
+  "mandatory_exit_ct": "14:55",
+  "max_daily_entries": 2,
+  "accepted_data_sources": [
+    "IBKR_MARKET_DATA"
+  ],
+  "signal_bars": "MES_NATIVE_5MIN_NY_RTH",
+  "allow_delayed_data": false,
+  "max_quote_age_seconds": 60
+}

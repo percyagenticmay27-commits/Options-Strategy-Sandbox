@@ -1,0 +1,11 @@
+[Unit]
+Description=Sandbox MES paper management checks every five seconds in NY daytime
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08..15:*:00/5 America/Chicago
+AccuracySec=1s
+Persistent=false
+Unit=mes-ema-paper.service
+
+[Install]
+WantedBy=timers.target
