@@ -52,28 +52,36 @@ def ema_250_450(symbol,indicators,bars,now):
  HMA21 and LIN12 do not authorize or block this version's entries.
  """
  out=_base(EMA_TREND,symbol,now)
- out['signal_rule_version']='EMA_OR15_VWAP_V2_20261125'
+ out['signal_rule_version']='MES_ETH_EMA_RTH_OR_V3_20261130'
  if now.tzinfo is None:out['reason']='TIMEZONE_REQUIRED';return out
- rows=_bars(bars,now);problem=_valid(rows,now)
+ # EMA uses all completed native futures bars, including overnight candles.
+ # Opening range and VWAP retain only the NY regular-session candles.
+ ema_rows=tuple(sorted((b for b in bars if b.timestamp.tzinfo is not None and b.timestamp+timedelta(minutes=5)<=now),key=lambda b:b.timestamp))
+ if (len({b.timestamp for b in ema_rows})!=len(ema_rows)
+     or any(b.timestamp.second or b.timestamp.microsecond or b.timestamp.minute%5 for b in ema_rows)):
+  out['reason']='EMA_BAR_GRID_INVALID';return out
+ if any(min(b.open,b.high,b.low,b.close)<=0 or b.low>min(b.open,b.close) or b.high<max(b.open,b.close) or b.volume<0 for b in ema_rows):
+  out['reason']='EMA_INVALID_OHLCV';return out
+ rows=_bars(ema_rows,now);problem=_valid(rows,now)
  if problem:out['reason']=problem;return out
- if len(rows)<450:
+ if len(ema_rows)<450:
   out['reason']='EMA450_HISTORY_INSUFFICIENT'
-  out['evidence']={'completed_bars':len(rows),'required_completed_bars':450}
+  out['evidence']={'completed_bars':len(ema_rows),'required_completed_bars':450}
   return out
  today=[b for b in rows if b.timestamp.astimezone(ET).date()==now.astimezone(ET).date()]
  if len(today)<3:
   out.update(status='WAIT',reason='OPENING_RANGE_NOT_COMPLETE');return out
  if [b.timestamp.astimezone(ET).time().replace(tzinfo=None) for b in today[:3]]!=[time(9,30),time(9,35),time(9,40)]:
   out['reason']='OPENING_RANGE_GRID_INCOMPLETE';return out
- ema250=ema([b.close for b in rows],250)
- ema450=ema([b.close for b in rows],450)
+ ema250=ema([b.close for b in ema_rows],250)
+ ema450=ema([b.close for b in ema_rows],450)
  direction='BULLISH' if ema250[-1]>ema450[-1] else 'BEARISH' if ema450[-1]>ema250[-1] else None
  current=today[-1];high=max(b.high for b in today[:3]);low=min(b.low for b in today[:3])
  vwaps=session_vwap(today)
  out['evidence'].update(ema250=str(ema250[-1]),ema450=str(ema450[-1]),
    ema250_prior=str(ema250[-2]),ema450_prior=str(ema450[-2]),
    price=str(current.close),last_completed_bar=current.timestamp.isoformat(),
-   bars_used=len(rows),timeframe='5minute',trend=direction,
+   bars_used=len(ema_rows),ema_session='EXTENDED_HOURS',regular_session_bars_used=len(rows),vwap_session='NY_RTH',timeframe='5minute',trend=direction,
    opening_range_high=str(high),opening_range_low=str(low),vwap=str(vwaps[-1]),
    range_session='09:30-09:45 America/New_York',bar_source='MES_CONTRACT_NATIVE',confirmation='COMPLETED_5MIN_CLOSE',
    vwap_cross_required=True,hma21_1h_required=False,lin12_required=False)

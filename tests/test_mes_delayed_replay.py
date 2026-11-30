@@ -9,7 +9,7 @@ def capture():
  f=feed()
  for b in f['bars']:
   for k in ['open','high','low','close']:b[k]=str((D(b[k])/D('.25')).to_integral_value()*D('.25'))
- return dict(source='IBKR_MARKET_DATA',paper_only=True,order_submission_enabled=False,
+ return dict(source='IBKR_MARKET_DATA',outside_rth=True,paper_only=True,order_submission_enabled=False,
   contract=dict(exchange='CME',symbol='MESZ6',contract_id=123,contract_month='202612',last_trading_date='20261218'),
   history=dict(chart_step=300,delayed=600,time=[b['timestamp'] for b in f['bars']],
    **{k:[b[k] for b in f['bars']] for k in ['open','high','low','close','volume']}))
@@ -89,3 +89,42 @@ def test_changed_completed_bar_rejected_and_past_results_not_repainted(tmp_path)
 def test_bad_grid_and_future_bar_cannot_create_signal():
  c=capture();c['history']['time'][-1]=(NOW-timedelta(minutes=4)).isoformat()
  with pytest.raises(ValueError,match='BAR_GRID'):replay(c,'2026-11-24',NOW+timedelta(minutes=20))
+
+def test_missing_extended_hours_provenance_rejected():
+ c=capture();c.pop('outside_rth')
+ with pytest.raises(ValueError,match='EXTENDED_HOURS'):replay(c,'2026-11-24',NOW+timedelta(minutes=20))
+
+def test_overnight_ema_controls_bias_but_not_opening_range_or_vwap():
+ from ema_or_vwap_signal import Bar,ema_250_450,session_vwap
+ from mes_ema_paper import bars
+ f=feed(bearish=True)
+ rth=bars(f,f['contract'])
+ signal_rth=ema_250_450('MES',None,rth,NOW)
+ assert signal_rth['direction']=='BEARISH'
+ night=[Bar(NOW.replace(hour=0,minute=0)+timedelta(minutes=5*i),D(6000),D(6001),D(5999),D(6000),100) for i in range(100)]
+ r=ema_250_450('MES',None,rth+night,NOW)
+ assert r['direction']=='BULLISH' and r['status']!='SIGNAL_OBSERVED'
+ assert r['evidence']['opening_range_high']==signal_rth['evidence']['opening_range_high']
+ assert r['evidence']['opening_range_low']==signal_rth['evidence']['opening_range_low']
+ assert r['evidence']['vwap']==signal_rth['evidence']['vwap']
+ assert r['evidence']['ema_session']=='EXTENDED_HOURS'
+ # Future overnight-like bars may not alter the current EMA or signal.
+ future=Bar(NOW+timedelta(minutes=5),D(100),D(101),D(99),D(100),100)
+ r2=ema_250_450('MES',None,rth+night+[future],NOW)
+ assert r2==r
+
+def test_publisher_uses_eth_warmup_without_requiring_450_rth_bars(tmp_path):
+ import json
+ from publish_mes_ema import publish
+ f=feed()
+ # More than 450 overnight/Globex-inclusive bars, fewer than 450 cash bars.
+ end=NOW.replace(hour=0,minute=0)
+ rows=[]
+ for i in range(600):
+  p=D('5000')
+  rows.append(dict(timestamp=(end-timedelta(minutes=5*(600-i))).isoformat(),open=str(p),high=str(p+1),low=str(p-1),close=str(p),volume=100))
+ f['bars']=rows+f['bars'][-4:]
+ path=tmp_path/'input.json';path.write_text(json.dumps(f))
+ result=publish(path,tmp_path,NOW,run=False)
+ assert result['completed_rth_bars']<450
+ assert result['entry_bar_problem'] is None

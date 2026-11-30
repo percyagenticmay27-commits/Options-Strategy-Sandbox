@@ -1,7 +1,7 @@
 """Publish normalized read-only MES market evidence, then run its local paper book."""
 import argparse
 import json
-from datetime import datetime,timezone
+from datetime import datetime,timezone,timedelta
 from pathlib import Path
 from mes_ema_paper import ROOT,DEFAULTS,contract,quote,bars,session,cycle
 from ema_or_vwap_signal import _bars,_valid
@@ -18,7 +18,7 @@ def publish(source,root=ROOT,now=None,run=True):
  b=bars(doc,c)
  eligible=_bars(b,now)
  issue=_valid(eligible,now)
- if len(eligible)<450:issue='EMA450_HISTORY_INSUFFICIENT'
+ if sum(x.timestamp+timedelta(minutes=5)<=now for x in b)<450:issue='EMA450_HISTORY_INSUFFICIENT'
  session(doc,now)
  # Do not pretend missing history is supplied: the engine reports that issue
  # and still checks the monetary stop for any existing position.

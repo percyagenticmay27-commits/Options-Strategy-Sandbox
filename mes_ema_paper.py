@@ -18,7 +18,7 @@ DEFAULTS=dict(strategy_id=EMA_TREND,enabled=True,paper_only=True,broker_executio
  trailing_activation_usd='50',trailing_distance_usd='50',trailing_step_usd='25',
  range_reentry_rule='BOTH_OPEN_AND_CLOSE_INSIDE',point_value_usd='5',tick_size='0.25',
  entry_start_ct='08:45',entry_end_ct='11:00',mandatory_exit_ct='14:55',max_daily_entries=2,
- accepted_data_sources=['IBKR_MARKET_DATA'],signal_bars='MES_NATIVE_5MIN_NY_RTH',
+ accepted_data_sources=['IBKR_MARKET_DATA'],signal_bars='MES_NATIVE_5MIN_ETH_EMA_NY_RTH_OR_VWAP',
  allow_delayed_data=False,max_quote_age_seconds=60)
 
 def ts(value):
@@ -64,6 +64,7 @@ def quote(doc,c,now,config):
 
 def bars(doc,c):
  rows=[]
+ if doc.get('outside_rth') is not True:raise ValueError('MES_EXTENDED_HOURS_HISTORY_REQUIRED')
  if doc.get('bar_contract_id')!=c['contract_id'] or doc.get('bar_interval')!='5minute':raise ValueError('MES_NATIVE_CONTRACT_BARS_REQUIRED')
  for b in doc.get('bars',[]):
   if b.get('interpolated') is True:raise ValueError('MES_INTERPOLATED_BAR_REJECTED')

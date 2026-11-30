@@ -14,6 +14,7 @@ from forward_paper import atomic, load
 
 ROOT=Path(__file__).resolve().parent
 MODE='DELAYED_BAR_REPLAY_ESTIMATE'
+RULE_VERSION='MES_ETH_EMA_RTH_OR_V3_20261130'
 POLICY='NEXT_BAR_OPEN_STOP_FIRST_GAPS_AT_OPEN_TRAIL_AT_CLOSE'
 LIMITATIONS=[
  'Five-minute OHLC cannot reconstruct intrabar order, executable bid/ask, slippage or fees.',
@@ -26,6 +27,7 @@ LIMITATIONS=[
 def native_rows(capture,now):
  if capture.get('source')!='IBKR_MARKET_DATA' or capture.get('paper_only') is not True or capture.get('order_submission_enabled') is not False:
   raise ValueError('IBKR_PAPER_CAPTURE_REQUIRED')
+ if capture.get('outside_rth') is not True:raise ValueError('MES_EXTENDED_HOURS_HISTORY_REQUIRED')
  c=capture['contract'];h=capture['history']
  if c.get('exchange')!='CME' or not str(c.get('symbol','')).startswith('MES') or not c.get('contract_id'):
   raise ValueError('DATED_CME_MES_REQUIRED')
@@ -41,10 +43,6 @@ def native_rows(capture,now):
   previous=stamp
   if stamp.second or stamp.microsecond or stamp.minute%5:raise ValueError('BAR_GRID_INVALID')
   if stamp+timedelta(minutes=5)>now-timedelta(seconds=h['delayed']):continue
-  date=stamp.astimezone(CT).date().isoformat()
-  if not cal.is_session(date):continue
-  opened=cal.session_open(date).to_pydatetime();closed=cal.session_close(date).to_pydatetime()
-  if not opened<=stamp<closed:continue
   o,hi,lo,cl=[number(x) for x in values[1:5]]
   vol=number(values[5])
   if vol<0 or vol!=int(vol) or min(o,hi,lo,cl)<=0 or lo>min(o,cl) or hi<max(o,cl) or hi<lo:
@@ -89,7 +87,7 @@ def replay(capture,day,now=None):
  opened=cal.session_open(day).to_pydatetime();closed=cal.session_close(day).to_pydatetime()
  cutoff=min(closed-timedelta(minutes=5),datetime.combine(opened.astimezone(CT).date(),time(14,55),CT))
  entry_end=min(datetime.combine(opened.astimezone(CT).date(),time(11),CT),cutoff)
- today=[b for b in rows if b.timestamp.astimezone(CT).date().isoformat()==day]
+ today=[b for b in rows if opened<=b.timestamp<closed]
  if not today:raise ValueError('REPLAY_SESSION_BARS_UNAVAILABLE')
  if today[0].timestamp!=opened or any(b.timestamp-a.timestamp!=timedelta(minutes=5) for a,b in zip(today,today[1:])):
   raise ValueError('REPLAY_SESSION_GRID_INCOMPLETE')
@@ -118,7 +116,7 @@ def replay(capture,day,now=None):
    if signal['status']=='SIGNAL_OBSERVED':pending=signal
  vals=[number(x['estimated_gross_pnl_usd']) for x in completed]
  wins=sum(x>0 for x in vals);losses=sum(x<0 for x in vals)
- return dict(mode=MODE,model_policy=POLICY,paper_only=True,broker_submissions=0,order_submission_enabled=False,
+ return dict(mode=MODE,signal_rule_version=RULE_VERSION,ema_session='EXTENDED_HOURS',vwap_session='NY_RTH',model_policy=POLICY,paper_only=True,broker_submissions=0,order_submission_enabled=False,
   session_date=day,processed_at=now.isoformat(),provider_delay_seconds=h['delayed'],contract_id=c['contract_id'],
   market_data_through=(today[-1].timestamp+timedelta(minutes=5)).isoformat(),
   cash_session_close=closed.isoformat(),mandatory_exit=cutoff.isoformat(),warmup_bars=len(prior),
@@ -141,10 +139,10 @@ def run(source,day,root=ROOT,now=None):
  # 950-bar response cannot repaint past EMA decisions or duplicate trades.
  with (state/'mes_delayed_replay.lock').open('a+') as lock:
   fcntl.flock(lock,fcntl.LOCK_EX)
-  key=str(capture['contract']['contract_id'])+':'+day
+  key=RULE_VERSION+':'+str(capture['contract']['contract_id'])+':'+day
   safe=str(capture['contract']['contract_id'])
   if not safe.isdigit() or len(day)!=10:raise ValueError('REPLAY_KEY_INVALID')
-  seed_path=state/'mes_delayed_replay_inputs'/(safe+'-'+day+'.json')
+  seed_path=state/'mes_delayed_replay_inputs'/RULE_VERSION/(safe+'-'+day+'.json')
   seed=load(seed_path,None)
   if seed:
    if seed['contract']!=capture['contract']:raise ValueError('REPLAY_CONTRACT_METADATA_CHANGED')
@@ -165,6 +163,7 @@ def run(source,day,root=ROOT,now=None):
   journal=load(path,dict(mode=MODE,paper_only=True,broker_submissions=0,sessions={}))
   prior=journal['sessions'].get(key)
   result['revision']=prior.get('revision',1)+(prior['input_sha256']!=result['input_sha256']) if prior else 1
+  journal['active_rule_version']=RULE_VERSION
   journal['sessions'][key]=result
   seed_path.parent.mkdir(parents=True,exist_ok=True)
   atomic(seed_path,capture)

@@ -20,7 +20,7 @@ def feed(bearish=False):
   for b in rows:
    o,h,l,c=[D(b[k]) for k in ['open','high','low','close']]
    b.update(open=str(10000-o),high=str(10000-l),low=str(10000-h),close=str(10000-c))
- return dict(source='IBKR_MARKET_DATA',paper_only=True,order_submission_enabled=False,
+ return dict(source='IBKR_MARKET_DATA',outside_rth=True,paper_only=True,order_submission_enabled=False,
   contract=dict(root='MES',security_type='FUT',exchange='CME',verified=True,multiplier='5',tick_size='.25',symbol='MESZ26',contract_id='verified-fixture-MESZ26',last_trading_at='2026-12-18T08:30:00-06:00'),
   quote=dict(contract_id='verified-fixture-MESZ26',timestamp=NOW.isoformat(),bid='4948' if bearish else '5051.75',ask='4948.25' if bearish else '5052',bid_size=2,ask_size=2,delayed=False),
   session=dict(date=NOW.date().isoformat(),verified=True,open=NOW.replace(hour=8,minute=30).isoformat(),close=NOW.replace(hour=15,minute=0).isoformat()),

@@ -9,7 +9,7 @@ Existing Sandbox options books and OPTION-001 are not changed.
 
 - Native MES five-minute candles, not SPY/SPX prices or a continuous futures
   symbol used as an executable contract. EMA250 > EMA450 gives long bias;
-  EMA250 < EMA450 gives short bias. Use at least 450 completed NY RTH bars
+  EMA250 < EMA450 gives short bias. Use at least 450 completed extended-hours bars
   from the same dated contract; keep a consistent multiweek warmup.
 - Freeze the 08:30-08:45 CT opening-range high/low, including wicks. The
   first subsequent completed five-minute CLOSE strictly outside the range
@@ -56,7 +56,7 @@ for the configured monetary-stop simulation. The timer is only a local reader.
 
 `state/mes_ema_research.json` accepts normalized IBKR_MARKET_DATA evidence.
 A collector must resolve MES, select the actual nonexpired CME contract,
-request native FUT FIVE_MINS history and real-time bid/ask with original
+request native FUT FIVE_MINS history with outside_rth=true and real-time bid/ask with original
 quote timestamps/sizes, verify contract metadata and current RTH session,
 and run:
 
@@ -72,7 +72,7 @@ Document fields:
   provider contract_id, timezone-aware last_trading_at
 - quote: matching contract_id, timestamp, bid, ask, bid_size, ask_size,
   delayed false (must be verified, not guessed)
-- bar_interval: 5minute; bar_contract_id: matching provider contract_id
+- outside_rth: true; bar_interval: 5minute; bar_contract_id: matching provider contract_id
 - bars: timestamp (bar START), open/high/low/close/volume; source values and
   original timestamps; no interpolation; completed candles only for signals
 - session: date, verified true, open and close with timezone, honoring holidays
@@ -139,8 +139,8 @@ estimates: five-minute OHLC cannot recover tick order, spread, slippage,
 intrabar peak profit, exact exit time or fees. A real stop result may differ.
 
 Replay hours use exchange_calendars XNYS, installed in the existing Python
-runtime, for the NY cash-session definition of this strategy. Holidays are
-excluded from warmup and VWAP. For shortened sessions, this research model
+runtime, for the NY cash-session definition of this strategy. Cash-market holidays are excluded from entry sessions and VWAP; actual
+futures overnight/holiday bars remain in EMA warmup. For shortened sessions, this research model
 exits five minutes before the cash close; on normal days the cutoff remains
 14:55 CT. This is a conservative research-session cutoff, not a claim about
 CME Globex closing hours. The strict live-feed book is unchanged.
@@ -155,3 +155,34 @@ The existing Sandbox collector checkpoints collect the delayed native MES
 history and invoke replay. There is no continuous quote feed; the existing
 five-second live-book timer does not collect MES data and is not used as
 proof of live or delayed stop execution.
+
+## MES extended-hours EMA correction — November 30, 2026
+
+Active signal rule: MES_ETH_EMA_RTH_OR_V3_20261130. This supersedes the earlier
+regular-session-only EMA warmup described above. Both strict MES simulation
+and delayed replay now calculate EMA250/450 from all completed native
+five-minute MES bars, including overnight/extended hours. Require at least
+450 EMA bars; original provider timestamps are retained. Opening range stays
+08:30-08:45 CT; VWAP and breakout checks use NY cash-session candles only.
+No partial/future bar may influence the EMA or signal.
+
+IBKR collection MUST request outside_rth=true and persist outside_rth=true
+in both delayed captures and any strict normalized input. Missing/false
+provenance is rejected instead of silently computing a different indicator.
+The paper publisher's warmup count uses all completed ETH bars; regular
+session completeness still applies to opening-range/VWAP evidence.
+
+The delayed journal has active_rule_version and version-prefixed session keys.
+Pinned ETH seeds are under mes_delayed_replay_inputs/<rule-version>/.
+Do not mix them with old RTH seeds. Original journals, latest report and raw
+capture were copied to state/mes_pre_eth_fix_20261130/ before the correction.
+Unversioned old replay sessions remain as audit evidence and are excluded
+from current-version performance. Replaying a prior session is a labeled
+historical model estimate, never a backdated live-market paper execution.
+
+Verification on actual November 30 IBKR ETH history: EMA250/450 at 09:15 CT
+were approximately 7334.58/7313.17, and at 09:35 CT 7334.50/7313.50. Both
+were bullish, so neither legacy short was eligible. The corrected replay
+retains all other entry-window, VWAP, range, sizing and stop rules. Exact
+TradingView parity is not claimed: its chart uses a continuous back-adjusted
+contract while this simulator uses one dated, unadjusted MES contract.
