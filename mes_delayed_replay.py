@@ -78,7 +78,7 @@ def manage(position,bar,cutoff):
   trailing_active=peak>=50,last_mark=str(bar.close),estimated_open_gross_pnl_usd=str(pnl))
  return None
 
-def replay(capture,day,now=None):
+def replay(capture,day,now=None,*,signal_fn=ema_250_450,entry_guard=None):
  now=now or datetime.now(timezone.utc)
  c,h,rows,cal=native_rows(capture,now)
  if day>now.astimezone(CT).date().isoformat():raise ValueError('FUTURE_REPLAY_DATE')
@@ -97,7 +97,7 @@ def replay(capture,day,now=None):
   # A prior completed candle authorizes a NEXT-bar open, never its own close.
   if pending and position is None and bar.timestamp<cutoff and bar.timestamp<=entry_end:
    ev=pending['evidence'];key=str(c['contract_id'])+':'+pending['direction']+':'+ev['range_break_bar']
-   if key not in used and entries<2:
+   if key not in used and entries<2 and (entry_guard is None or entry_guard(pending,bar)):
     position=dict(status='OPEN_ESTIMATE',contract_id=str(c['contract_id']),contract_month=c['contract_month'],
      quantity=1,direction=pending['direction'],entry_price=str(bar.open),opened_market_at=bar.timestamp.isoformat(),
      signal_market_at=pending['at'],signal_evidence=ev,opening_range_low=ev['opening_range_low'],
@@ -111,7 +111,7 @@ def replay(capture,day,now=None):
   prefix.append(bar)
   bar_end=bar.timestamp+timedelta(minutes=5)
   if position is None and not exited and entries<2 and bar_end<=entry_end and bar_end<cutoff:
-   signal=ema_250_450('MES-'+c['contract_month'],None,prefix,bar_end)
+   signal=signal_fn('MES-'+c['contract_month'],None,prefix,bar_end)
    decisions.append(dict(market_at=bar_end.isoformat(),status=signal['status'],reason=signal['reason'],direction=signal['direction'],evidence=signal['evidence']))
    if signal['status']=='SIGNAL_OBSERVED':pending=signal
  vals=[number(x['estimated_gross_pnl_usd']) for x in completed]

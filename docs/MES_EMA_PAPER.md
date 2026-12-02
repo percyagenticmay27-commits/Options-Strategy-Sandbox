@@ -186,3 +186,59 @@ were bullish, so neither legacy short was eligible. The corrected replay
 retains all other entry-window, VWAP, range, sizing and stop rules. Exact
 TradingView parity is not claimed: its chart uses a continuous back-adjusted
 contract while this simulator uses one dated, unadjusted MES contract.
+
+## Separate Heikin-Ashi entry shadow — December 2, 2026
+
+Run after each successful current-day corrected MES baseline replay:
+
+```sh
+/home/tradebot/Trade-Option-Bot/.venv/bin/python mes_ha_entry_shadow.py --date YYYY-MM-DD
+```
+
+This independent hypothetical book uses the baseline's exact pinned ETH bars,
+contract, input SHA-256 and market-data horizon. It fails closed on mismatches
+and writes only mes_ha_entry_shadow_* state and mes_ha_entry_comparison_latest.json.
+No baseline performance, seed or position is modified by the shadow runner.
+The baseline replay accepts optional signal/entry-check callbacks; omitted
+callbacks retain its existing entry behavior.
+
+Entry rule MES_HA_TWO_CANDLE_ENTRY_SHADOW_V1_20261202:
+- Actual ETH-close EMA250/450 sets direction, with the original real-price
+  opening-range breakout and NY-session VWAP cross/current-side requirements.
+- Calculate HA continuously over completed ETH five-minute bars. Seed the
+  first HA open with (first real open + real close)/2. HA close is real
+  OHLC/4; subsequent HA open is prior HA open/close midpoint. High/low
+  include real extremes and the synthetic HA body. Do not reset overnight
+  recursion at the NY open and do not round synthetic values to MES ticks.
+- First post-range green HA candle must CLOSE across the actual opening-range
+  high. Immediately next HA CLOSE must be strictly above that first HA HIGH
+  (including wick). Shorts mirror this below the real range low/first HA LOW.
+  Equality and wick-only crossings fail. The entire second HA body is NOT
+  required to clear the first wick. Failed immediate confirmations require
+  a new HA close crossing the range to rearm.
+- Keep the EMA direction the same at the first and second candle. Both setup
+  candles must be completed and after the fixed three-bar opening range.
+- Simulate entry at the following REAL bar open, rechecking that actual open
+  is beyond the real range and on the correct side of the last known real
+  session VWAP. Never use HA prices for entries or marks.
+- Identical real-bar exits: one contract, max two entries/session, $100 stop,
+  +$50 close-based activation to breakeven then +$25 steps, BOTH real open
+  and close back inside the range, same cutoff and same stop-first/gap model.
+  No close-only exit or alternative trailing method is introduced here.
+
+Journals and comparison:
+- state/mes_ha_entry_shadow_activation.json records the immutable activation.
+- state/mes_ha_entry_shadow_journal.json stores one contract/session, upserted.
+- state/mes_ha_entry_shadow_latest.json includes signal evidence and results.
+- state/mes_ha_entry_comparison_latest.json compares each book's estimated
+  W/L, P/L and open positions on the exact same input and horizon.
+- The activation-day initialization is RETROSPECTIVE_INITIALIZATION.
+  Only later dates are FORWARD_SESSION; exclude retrospective results from
+  forward statistics and never describe reconstructed trades as live fills.
+- Independent books have separate hypothetical capital/risk. Do not combine
+  the books into portfolio returns. Five-minute delayed estimates omit
+  executable spread, slippage and fees and cannot establish exact tick stops.
+
+The existing authenticated collector checkpoints run both books sequentially
+on the same source data. No extra broker connection, order tool, live feed,
+OPTION-001 edit, schedule change or capital movement is introduced.
