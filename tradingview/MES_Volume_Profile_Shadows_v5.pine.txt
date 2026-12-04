@@ -1,0 +1,300 @@
+//@version=5
+strategy("MES VP Shadows — OHLCV APPROXIMATION", overlay=true, initial_capital=500,
+ default_qty_type=strategy.fixed, default_qty_value=1, pyramiding=0,
+ calc_on_every_tick=false, calc_on_order_fills=false, process_orders_on_close=false,
+ commission_type=strategy.commission.cash_per_contract, commission_value=0,
+ slippage=0, margin_long=0, margin_short=0, max_bars_back=5000)
+
+// ONE independent backtest per selected setup. Use three chart instances.
+// This is uniform OHLCV allocation, NOT measured volume traded at each price.
+kind = input.string("Ping Pong", "Setup", options=["Ping Pong","Breakout and Test","Break In and Test"])
+enabled = input.bool(true, "Enable paper entries")
+profileSession = input.session("0830-1500", "NY profile session (CT)")
+expectedSessionBars = input.int(78, "Required complete profile bars (42 for NY half-day)", minval=1)
+lookback = input.int(1, "Completed sessions in profile", minval=1, maxval=5)
+vaPct = input.float(70, "Value Area %", minval=1, maxval=100)
+rowTicks = input.int(4, "Profile row width, MES ticks", minval=1, maxval=40)
+dropFraction = input.float(0.5, "Business-zone volume-drop fraction", minval=0.01, maxval=0.99)
+zoneRows = input.int(8, "Max rows outward for business zones", minval=1, maxval=100)
+entrySession = input.session("0845-1100", "Entry session CT (signal CLOSE time)")
+flatHHMM = input.int(1455, "Flat time CT (set earlier on half-days)", minval=0, maxval=2359)
+maxTrades = input.int(2, "Max entries/day", minval=1, maxval=20)
+contracts = input.int(1, "MES contracts (one-contract research)", minval=1, maxval=1)
+monthlyTarget = input.int(15, "Monthly activity target (tracking only)", minval=1)
+hardRisk = input.float(100, "Hard stop $/contract", minval=1, step=1.25)
+fixedTP = input.float(0, "Optional fixed take profit $ (0=off)", minval=0, step=1.25)
+rotationTP = input.bool(true, "Rotation setups target opposite VA edge")
+beOn = input.bool(true, "Enable breakeven")
+beTrigger = input.float(50, "Breakeven trigger $", minval=0, step=1.25)
+beOffset = input.float(0, "Breakeven offset $", minval=0, step=1.25)
+trailOn = input.bool(true, "Enable trailing")
+trailTrigger = input.float(50, "Trailing activation $", minval=0, step=1.25)
+trailDistance = input.float(50, "Trailing distance $", minval=0, step=1.25)
+trailStep = input.float(25, "Trailing increment $", minval=1.25, step=1.25)
+toleranceTicks = input.int(2, "Edge tolerance ticks", minval=0)
+minRoomTicks = input.int(2, "Minimum target room ticks", minval=0)
+expiryBars = input.int(6, "Retest expires after N bars", minval=1)
+breakoutConsolidation = input.int(0, "Outside consolidation bars before breakout retest", minval=0)
+reentryConsolidation = input.int(1, "Inside consolidation bars before reentry retest", minval=0)
+lossLock = input.bool(false, "Consecutive-loss lockout")
+lossLimit = input.int(2, "Daily consecutive-loss limit", minval=1)
+chopOn = input.bool(false, "Ping Pong efficiency/chop filter")
+chopN = input.int(12, "Efficiency lookback", minval=2)
+maxEfficiency = input.float(0.35, "Max efficiency for rotation", minval=0, maxval=1)
+trendOn = input.bool(false, "Expansion/reentry EMA filter")
+trendLen = input.int(20, "Optional trend EMA length", minval=2)
+
+string tz = "America/Chicago"
+float tick = 0.25
+float pointValue = 5.0
+if barstate.isfirst
+    if not timeframe.isminutes or timeframe.multiplier != 5
+        runtime.error("Use standard real MES 5-minute candles.")
+    if syminfo.pointvalue != pointValue or syminfo.mintick != tick
+        runtime.error("This script requires MES: $5/point and 0.25 tick.")
+
+// Approximation: divide each real bar's volume equally among touched rows.
+// VA: contiguous expansion from POC, larger adjacent volume first, tie UP;
+// include entire row until >= requested percentage. Can overshoot slightly.
+f_profile(array<float> ls, array<float> hs, array<float> vs) =>
+    float width = tick * rowTicks
+    int bottom = int(math.floor(array.min(ls) / width))
+    int top = int(math.floor(array.max(hs) / width))
+    int count = top - bottom + 1
+    if count > 4000
+        runtime.error("Profile exceeds 4000 rows; increase row width.")
+    array<float> bins = array.new_float(count, 0.0)
+    for j = 0 to array.size(ls) - 1
+        int lo = int(math.floor(array.get(ls,j) / width)) - bottom
+        int hi = int(math.floor(array.get(hs,j) / width)) - bottom
+        float v = array.get(vs,j) / (hi-lo+1)
+        for x = lo to hi
+            array.set(bins,x,array.get(bins,x)+v)
+    int pocRow = array.indexof(bins,array.max(bins))
+    int left = pocRow
+    int right = pocRow
+    float covered = array.get(bins,pocRow)
+    float goal = array.sum(bins) * vaPct / 100.0
+    while covered < goal and (left > 0 or right < count-1)
+        float below = left > 0 ? array.get(bins,left-1) : -1.0
+        float above = right < count-1 ? array.get(bins,right+1) : -1.0
+        if above >= below
+            right += 1
+            covered += array.get(bins,right)
+        else
+            left -= 1
+            covered += array.get(bins,left)
+    int lowerZone = left
+    int upperZone = right
+    float peakLow = array.get(bins,left)
+    float peakHigh = array.get(bins,right)
+    for j = 1 to zoneRows
+        int x = left-j
+        if x < 0
+            break
+        lowerZone := x
+        peakLow := math.max(peakLow,array.get(bins,x))
+        if peakLow > 0 and array.get(bins,x) <= peakLow*dropFraction
+            break
+    for j = 1 to zoneRows
+        int x = right+j
+        if x >= count
+            break
+        upperZone := x
+        peakHigh := math.max(peakHigh,array.get(bins,x))
+        if peakHigh > 0 and array.get(bins,x) <= peakHigh*dropFraction
+            break
+    [float(bottom+right+1)*width, float(bottom+left)*width,
+     (float(bottom+pocRow)+0.5)*width, float(bottom+lowerZone)*width,
+     float(bottom+upperZone+1)*width]
+
+// ETH chart must include out-of-profile bars to detect session transitions.
+bool inProfile = not na(time(timeframe.period,profileSession,tz))
+bool newSession = inProfile and not inProfile[1]
+var array<float> curL = array.new_float()
+var array<float> curH = array.new_float()
+var array<float> curV = array.new_float()
+var array<float> histL = array.new_float()
+var array<float> histH = array.new_float()
+var array<float> histV = array.new_float()
+var array<int> sizes = array.new_int()
+var float vah = na
+var float val = na
+var float poc = na
+var float zoneLow = na
+var float zoneHigh = na
+var int entriesToday = 0
+var int lossesToday = 0
+var int entriesMonth = 0
+var int priorMonthKey = na
+var int armed = 0
+var int armedAt = na
+var int consolidated = 0
+var int closedSeen = 0
+
+if newSession
+    entriesToday := 0
+    lossesToday := 0
+    armed := 0
+    consolidated := 0
+    // No partial first/early session silently treated as complete.
+    if array.size(curL) == expectedSessionBars
+        for i = 0 to array.size(curL)-1
+            array.push(histL,array.get(curL,i))
+            array.push(histH,array.get(curH,i))
+            array.push(histV,array.get(curV,i))
+        array.push(sizes,array.size(curL))
+        while array.size(sizes) > lookback
+            int removeCount = array.shift(sizes)
+            for i = 1 to removeCount
+                array.shift(histL)
+                array.shift(histH)
+                array.shift(histV)
+        if array.size(sizes) == lookback and array.sum(histV) > 0
+            [h,l,p,zl,zh] = f_profile(histL,histH,histV)
+            vah := h
+            val := l
+            poc := p
+            zoneLow := zl
+            zoneHigh := zh
+        else
+            vah := na
+            val := na
+    else
+        array.clear(histL)
+        array.clear(histH)
+        array.clear(histV)
+        array.clear(sizes)
+        vah := na
+        val := na
+    array.clear(curL)
+    array.clear(curH)
+    array.clear(curV)
+if inProfile and barstate.isconfirmed
+    array.push(curL,low)
+    array.push(curH,high)
+    array.push(curV,volume)
+
+int monthKey = year(time,tz)*100+month(time,tz)
+if na(priorMonthKey) or monthKey != priorMonthKey
+    entriesMonth := 0
+    priorMonthKey := monthKey
+if strategy.closedtrades > closedSeen
+    float lastProfit = strategy.closedtrades.profit(strategy.closedtrades-1)
+    lossesToday := lastProfit < 0 ? lossesToday+1 : 0
+    closedSeen := strategy.closedtrades
+
+bool inside = not na(vah) and close > val and close < vah
+bool previousInside = newSession ? open > val and open < vah : close[1] > val and close[1] < vah
+float previousPrice = newSession ? open : close[1]
+float tol = toleranceTicks*tick
+int direction = 0
+string why = ""
+bool exitedThisBar = strategy.closedtrades > nz(strategy.closedtrades[1])
+bool flat = strategy.position_size == 0
+int closeMinute = hour(time_close,tz)*60 + minute(time_close,tz)
+int startM = int(str.tonumber(str.substring(entrySession,0,2)))*60 + int(str.tonumber(str.substring(entrySession,2,4)))
+int endM = int(str.tonumber(str.substring(entrySession,5,7)))*60 + int(str.tonumber(str.substring(entrySession,7,9)))
+int flatM = int(flatHHMM/100)*60 + flatHHMM%100
+bool entryTime = inProfile and closeMinute >= startM and closeMinute <= endM and closeMinute < flatM
+float trend = ta.ema(close,trendLen)
+float pathDistance = math.sum(math.abs(ta.change(close)),chopN)
+float efficiency = pathDistance > 0 ? math.abs(close-close[chopN])/pathDistance : 0.0
+
+if barstate.isconfirmed and flat and not exitedThisBar and entryTime and not na(vah)
+    if kind == "Ping Pong"
+        if previousInside and open > val and open < vah and inside
+            if low >= zoneLow-tol and low <= val+tol and close > open
+                direction := 1
+                why := "VAL rejection"
+            else if high >= vah-tol and high <= zoneHigh+tol and close < open
+                direction := -1
+                why := "VAH rejection"
+    else
+        bool isBreakout = kind == "Breakout and Test"
+        if armed != 0
+            int age = bar_index-armedAt
+            float edge = armed > 0 ? (isBreakout ? vah : val) : (isBreakout ? val : vah)
+            bool holds = isBreakout ? (armed > 0 ? close > edge : close < edge) : inside
+            int needed = isBreakout ? breakoutConsolidation : reentryConsolidation
+            bool touched = isBreakout ? (armed > 0 ? low <= zoneHigh+tol and high >= vah-tol : high >= zoneLow-tol and low <= val+tol) : (armed > 0 ? low <= val+tol and high >= zoneLow-tol : high >= vah-tol and low <= zoneHigh+tol)
+            bool rejects = armed > 0 ? close > open : close < open
+            if age > expiryBars or not holds
+                armed := 0
+                consolidated := 0
+            else if age >= 1 and consolidated >= needed and touched and rejects
+                direction := armed
+                why := isBreakout ? "Breakout retest held" : "Reentry consolidation retest"
+                armed := 0
+                consolidated := 0
+            else
+                consolidated += 1
+        else
+            if isBreakout
+                if previousPrice <= vah and close > vah
+                    armed := 1
+                else if previousPrice >= val and close < val
+                    armed := -1
+            else
+                if previousPrice > vah and inside
+                    armed := -1
+                else if previousPrice < val and inside
+                    armed := 1
+            if armed != 0
+                armedAt := bar_index
+                consolidated := 0
+
+bool passesLoss = not lossLock or lossesToday < lossLimit
+bool passesChop = not chopOn or kind != "Ping Pong" or efficiency <= maxEfficiency
+bool passesTrend = not trendOn or kind == "Ping Pong" or (direction > 0 ? close > trend : close < trend)
+var float target = na
+var float frozenVAH = na
+var float frozenVAL = na
+var float peakClose = 0.0
+var float stopDollars = na
+
+if enabled and direction != 0 and flat and entryTime and passesLoss and passesChop and passesTrend and entriesToday < maxTrades and strategy.equity >= hardRisk*contracts
+    target := na
+    if rotationTP and kind != "Breakout and Test"
+        target := direction > 0 ? vah : val
+    if fixedTP > 0
+        float fixedPrice = close + direction*fixedTP/pointValue
+        target := na(target) ? fixedPrice : (direction > 0 ? math.min(target,fixedPrice) : math.max(target,fixedPrice))
+    bool room = na(target) or (target-close)*direction >= minRoomTicks*tick
+    if room
+        frozenVAH := vah
+        frozenVAL := val
+        peakClose := 0
+        stopDollars := -hardRisk
+        strategy.entry("VP",direction > 0 ? strategy.long : strategy.short,qty=contracts,comment=why)
+        // Attach hard stop before next-open fill; no wait for entry-bar close.
+        strategy.exit("Risk","VP",loss=int(math.round(hardRisk/pointValue/tick)),limit=target)
+        entriesToday += 1
+        entriesMonth += 1
+
+if strategy.position_size != 0
+    int side = strategy.position_size > 0 ? 1 : -1
+    float pnl = (close-strategy.position_avg_price)*side*pointValue
+    peakClose := math.max(peakClose,pnl)
+    if beOn and peakClose >= beTrigger
+        stopDollars := math.max(stopDollars,beOffset)
+    if trailOn and peakClose >= trailTrigger
+        stopDollars := math.max(stopDollars,math.floor((peakClose-trailDistance)/trailStep)*trailStep)
+    float stopPrice = strategy.position_avg_price+side*stopDollars/pointValue
+    strategy.exit("Risk","VP",stop=stopPrice,limit=target)
+    bool fullInvalid = kind == "Breakout and Test" ? (side > 0 ? open <= frozenVAH and close <= frozenVAH : open >= frozenVAL and close >= frozenVAL) : (side > 0 ? open <= frozenVAL and close <= frozenVAL : open >= frozenVAH and close >= frozenVAH)
+    if fullInvalid
+        strategy.close("VP",comment="Full body profile invalidation",immediately=true)
+if closeMinute >= flatM and strategy.position_size != 0
+    strategy.close_all(comment="Session flat",immediately=true)
+
+plot(vah,"Previous fixed VAH",color=color.red,style=plot.style_stepline)
+plot(val,"Previous fixed VAL",color=color.green,style=plot.style_stepline)
+plot(poc,"Approx POC",color=color.orange,style=plot.style_stepline)
+plot(zoneHigh,"Upper business-zone limit",color=color.new(color.red,65))
+plot(zoneLow,"Lower business-zone limit",color=color.new(color.green,65))
+var table info = table.new(position.top_right,1,3)
+if barstate.islast
+    table.cell(info,0,0,"OHLCV APPROXIMATION — NOT TRUE VAP",text_color=color.orange)
+    table.cell(info,0,1,kind+" | Entries this month: "+str.tostring(entriesMonth)+" / target "+str.tostring(monthlyTarget))
+    table.cell(info,0,2,"One independent book; set fees/slippage and half-day times.")
