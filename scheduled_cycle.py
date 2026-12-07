@@ -15,6 +15,7 @@ from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from forward_paper import atomic,load
 from replay import iso,timestamp,recent
+from option_refresh_state import required as option_refresh_required
 
 ROOT=Path(__file__).resolve().parent
 INBOX='incoming_robinhood_batch.json'
@@ -99,6 +100,7 @@ def coordinate(root:Path,now:datetime,*,run_recovery,run_scan):
     consumed=load(state/'last_consumed_provider_batch.json',{})
     def report(status,reason,action):
         data={'status':status,'reason':reason,'action':action,
+              'scope':'SANDBOX_OPTIONS_ONLY','option_refresh_can_block_mes':False,
               'at_utc':iso(now),'paper_only':True,'broker_submissions':0,
               'scan_started':False if status!='SCAN_COMPLETED' else True}
         if status in ('PENDING_CONNECTOR_REFRESH','WAITING_FOR_FRESH_CONNECTOR_BATCH'):
@@ -143,6 +145,9 @@ def coordinate(root:Path,now:datetime,*,run_recovery,run_scan):
                 data['collector_alert']=False
         atomic(state/'scheduled_cycle_latest.json',data)
         return data
+    needed,demand=option_refresh_required(root,now)
+    if not needed:
+        return report('IDLE_NO_OPTION_COLLECTION_REQUIRED',demand,'KEEP_MES_INDEPENDENT;NEXT_ELIGIBLE_OPTION_CHECKPOINT_FETCHES_NEW_DATA')
     if pending:
         # If prior reported pending but file is missing, preserve the request
         # across restarts. Never silently discard a pending refresh obligation.
@@ -188,6 +193,6 @@ def main():
         return load(root/'state/latest.json',{})
     result=coordinate(root,datetime.now(timezone.utc),run_recovery=recovery,run_scan=scan)
     print(json.dumps(result,sort_keys=True))
-    return 0 if result['status'] in ('SCAN_COMPLETED','PENDING_CONNECTOR_REFRESH','WAITING_FOR_FRESH_CONNECTOR_BATCH','REFRESH_OVERDUE_AUTHENTICATED_COLLECTOR') else 66
+    return 0 if result['status'] in ('SCAN_COMPLETED','PENDING_CONNECTOR_REFRESH','WAITING_FOR_FRESH_CONNECTOR_BATCH','REFRESH_OVERDUE_AUTHENTICATED_COLLECTOR','IDLE_NO_OPTION_COLLECTION_REQUIRED') else 66
 
 if __name__=='__main__':raise SystemExit(main())

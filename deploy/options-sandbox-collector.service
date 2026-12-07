@@ -1,5 +1,5 @@
 [Unit]
-Description=Strategy B read-only OPTION-001 research bridge and independent Sandbox scan
+Description=Independent MES checkpoint and read-only Sandbox options bridge
 After=network-online.target
 Wants=network-online.target
 
@@ -9,7 +9,7 @@ WorkingDirectory=%h/Options-Strategy-Sandbox
 Environment=PYTHONPATH=%h/Trade-Option-Bot/src
 # Reads OPTION-001 results but NEVER starts the Option Bot or writes to its repo.
 # This unit is triggered by the UNCHANGED Sandbox collector timer.
-ExecStart=/usr/bin/python3 %h/Options-Strategy-Sandbox/option_001_bridge.py
+ExecStart=%h/Trade-Option-Bot/.venv/bin/python %h/Options-Strategy-Sandbox/sandbox_checkpoint.py
 TimeoutStartSec=90s
 UMask=0077
 NoNewPrivileges=true

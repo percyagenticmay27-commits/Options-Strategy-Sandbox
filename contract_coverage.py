@@ -42,6 +42,13 @@ def request_plan(now=None):
        'contract_metadata':'SOURCE_VERIFIED_CHAIN_ID_EXERCISE_SETTLEMENT_TRADABILITY_MULTIPLIER',
        'quote_fields':'ORIGINAL_PROVIDER_TIMESTAMPS_EXECUTABLE_BID_ASK_SIZES_ALL_GREEKS_OPEN_INTEREST_VOLUME',
       } for s in ('SPX','XSP')},
+      'instrument_lookup':{
+       'query':'chain_id + expiration_dates=current NY date + state=active + type=put/call',
+       'omit_upstream_parameter':'tradability',
+       'local_required':{'state':'active','tradability':'tradable'},
+       'empty_retry':'same verified chain_symbol and expiry, no tradability argument',
+       'pagination':'Follow every next cursor verbatim if opaque; extract cursor query parameter only if URL; deduplicate IDs and detect repeats',
+       'reason':'Verified upstream tradability filter returns empty despite listed active tradable contracts'},
       'market_context':'CURRENT_SPX_XSP_INDEX_SPOT_AND_COMPLETED_SPY_RTH_5MIN_BARS',
       'short_delta_max':str(max(b[1] for b in PROFILES.values())),
       'max_risk_per_book_usd':str(RISK_CAP),

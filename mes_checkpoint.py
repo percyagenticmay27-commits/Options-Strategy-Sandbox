@@ -1,0 +1,58 @@
+"""Run six independent MES delayed-replay books; no option-data dependency."""
+import argparse,json
+from datetime import datetime,timedelta,timezone
+from pathlib import Path
+from forward_paper import atomic,load
+from mes_delayed_replay import ROOT,native_rows,run as baseline
+from mes_ha_entry_shadow import run as ha
+from mes_ema20_hma21_shadow import run as ema
+from mes_volume_profile_shadows import run as vp
+from mes_ema_paper import CT,ts
+
+
+def run(root=ROOT,now=None,source=None,*,runners=None):
+ root=Path(root);now=now or datetime.now(timezone.utc)
+ source=Path(source) if source else root/'state/mes_ibkr_diagnostic_capture.json'
+ day=now.astimezone(CT).date().isoformat()
+ report=dict(at=now.isoformat(),session_date=day,scope='MES_ONLY',
+  option_refresh_can_block_mes=False,paper_only=True,broker_submissions=0,books={})
+ def finish(status,reason):
+  report.update(status=status,reason=reason)
+  atomic(root/'state/mes_checkpoint_latest.json',report);return report
+ try:
+  capture=load(source,{})
+  archived=ts(capture['archived_at'])
+  if not -5<=(now-archived).total_seconds()<=300:raise ValueError('NEW_AUTHENTICATED_MES_CAPTURE_REQUIRED')
+  _,history,rows,cal=native_rows(capture,now)
+  if not cal.is_session(day):return finish('MARKET_CLOSED','NO_CASH_SESSION')
+  close=cal.session_close(day).to_pydatetime()
+  target=min(now-timedelta(seconds=history['delayed']),close)
+  if not rows or target-(rows[-1].timestamp+timedelta(minutes=5))>timedelta(minutes=10):
+   raise ValueError('CURRENT_DELAYED_MES_HORIZON_REQUIRED')
+ except (ValueError,KeyError,TypeError,OSError,ArithmeticError) as exc:
+  return finish('MES_DATA_REQUIRED',str(exc))
+ funcs=runners or {'baseline':baseline,'ha':ha,'ema20_hma21':ema,'volume_profile':vp}
+ try:
+  base=funcs['baseline'](source,day,root,now)
+  report['books']['baseline']={'status':'COMPLETED','horizon':base['market_data_through'],'performance':base['performance']}
+ except (ValueError,KeyError,TypeError,OSError,ArithmeticError) as exc:
+  report['books']['baseline']={'status':'FAILED','reason':str(exc)}
+  return finish('MES_BASELINE_DATA_REQUIRED',str(exc))
+ # Every shadow gets an attempt even if another shadow fails.
+ for name in ['ha','ema20_hma21','volume_profile']:
+  try:
+   item=funcs[name](day,root,now)
+   data=item.get('strategies') or {name:item}
+   for book,value in data.items():
+    if value.get('market_data_through')!=base['market_data_through']:raise ValueError('MATCHED_BASELINE_HORIZON_REQUIRED')
+    if value.get('input_sha256',item.get('input_sha256'))!=base['input_sha256']:raise ValueError('MATCHED_BASELINE_INPUT_HASH_REQUIRED')
+   report['books'][name]={'status':'COMPLETED','horizon':base['market_data_through']}
+  except (ValueError,KeyError,TypeError,OSError,ArithmeticError) as exc:
+   report['books'][name]={'status':'FAILED','reason':str(exc)}
+ ok=all(x['status']=='COMPLETED' for x in report['books'].values())
+ return finish('ALL_SIX_MES_BOOKS_UPDATED' if ok else 'MES_SHADOW_PARTIAL_FAILURE',
+  'INDEPENDENT_OF_OPTION_REFRESH')
+
+if __name__=='__main__':
+ p=argparse.ArgumentParser();p.add_argument('--root',type=Path,default=ROOT);p.add_argument('--input',type=Path)
+ a=p.parse_args();print(json.dumps(run(a.root,source=a.input),default=str))
