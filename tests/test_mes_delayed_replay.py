@@ -79,12 +79,47 @@ def test_holiday_calendar_and_array_validation():
  c=capture()
  with pytest.raises(ValueError,match='NO_CASH_SESSION'):replay(c,'2026-11-26',NOW+timedelta(days=3))
 
-def test_changed_completed_bar_rejected_and_past_results_not_repainted(tmp_path):
+def test_corrected_candles_logged_without_repainting_and_new_bars_continue(tmp_path):
  import json
+ from mes_delayed_replay import RULE_VERSION
  c=capture();append(c,NOW,D('5053'));p=tmp_path/'in.json';p.write_text(json.dumps(c))
- run(p,'2026-11-24',tmp_path,NOW+timedelta(minutes=20))
- c['history']['close'][-1]='5053.25';p.write_text(json.dumps(c))
- with pytest.raises(ValueError,match='HISTORY_REVISION'):run(p,'2026-11-24',tmp_path,NOW+timedelta(minutes=20))
+ clock=NOW+timedelta(minutes=30)
+ before=run(p,'2026-11-24',tmp_path,clock)
+ seed=tmp_path/'state/mes_delayed_replay_inputs'/RULE_VERSION/'123-2026-11-24.json'
+ accepted=json.loads(seed.read_text())['history']
+ # Revision would change a prior fill and indicators if blindly adopted.
+ c['history']['open'][-1]='5053.25';c['history']['close'][-1]='5053.25'
+ c['history']['volume'][-2]=999
+ p.write_text(json.dumps(c))
+ corrected=run(p,'2026-11-24',tmp_path,clock)
+ assert corrected['input_sha256']==before['input_sha256']
+ for k in ['completed','open_estimate','decisions','performance','revision']:
+  assert corrected[k]==before[k]
+ assert corrected['history_update']['revised_overlap_bars']==2
+ assert corrected['history_update']['unique_logged_corrections']==2
+ assert json.loads(seed.read_text())['history']==accepted
+ audit=tmp_path/corrected['history_update']['corrections_file']
+ logged=audit.read_bytes()
+ repeat=run(p,'2026-11-24',tmp_path,clock)
+ assert audit.read_bytes()==logged and repeat['history_update']['unique_logged_corrections']==2
+ append(c,NOW+timedelta(minutes=5),D('5054'));p.write_text(json.dumps(c))
+ extended=run(p,'2026-11-24',tmp_path,clock)
+ assert extended['history_update']['new_completed_bars_appended']==1
+ assert extended['market_data_through']>before['market_data_through']
+ h=json.loads(seed.read_text())['history']
+ for k in ['time','open','high','low','close','volume']:assert h[k][:-1]==accepted[k]
+ assert extended['completed'][:len(before['completed'])]==before['completed']
+ assert extended['broker_submissions']==0
+
+def test_correction_policy_keeps_contract_and_malformed_data_checks(tmp_path):
+ import json
+ c=capture();p=tmp_path/'in.json';p.write_text(json.dumps(c))
+ clock=NOW+timedelta(minutes=30)
+ run(p,'2026-11-24',tmp_path,clock)
+ c['contract']['symbol']='MES-CHANGED';p.write_text(json.dumps(c))
+ with pytest.raises(ValueError,match='CONTRACT_METADATA_CHANGED'):run(p,'2026-11-24',tmp_path,clock)
+ c=capture();c['history']['close'][-1]='999999';p.write_text(json.dumps(c))
+ with pytest.raises(ValueError,match='INVALID_OHLCV'):run(p,'2026-11-24',tmp_path,clock)
 
 def test_bad_grid_and_future_bar_cannot_create_signal():
  c=capture();c['history']['time'][-1]=(NOW-timedelta(minutes=4)).isoformat()

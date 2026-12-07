@@ -242,3 +242,17 @@ Journals and comparison:
 The existing authenticated collector checkpoints run both books sequentially
 on the same source data. No extra broker connection, order tool, live feed,
 OPTION-001 edit, schedule change or capital movement is introduced.
+
+
+## December 7: provider history corrections
+The delayed replay preserves first-accepted completed IBKR candles for each
+session book, including indicator warmup. A later revision to an overlapping
+candle no longer stops new completed-bar ingestion. Keep the accepted OHLCV,
+log both values and changed fields in state/mes_history_corrections/<rule>/<contract>-<date>.json,
+and append only genuinely newer completed bars. Identical repeated corrections
+are deduplicated by content hash. Reports expose history_update counters and audit path.
+Never overwrite old fills to fit corrected history. Separate retrospective
+research may use revised history but must not replace the forward journal.
+All native-capture validation, contract identity, delay, tick grid, session grid,
+risk and paper-only controls remain enforced. Shadows continue to consume the
+baseline's accepted input and match its SHA and processed horizon.

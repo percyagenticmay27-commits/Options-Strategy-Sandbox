@@ -144,20 +144,43 @@ def run(source,day,root=ROOT,now=None):
   if not safe.isdigit() or len(day)!=10:raise ValueError('REPLAY_KEY_INVALID')
   seed_path=state/'mes_delayed_replay_inputs'/RULE_VERSION/(safe+'-'+day+'.json')
   seed=load(seed_path,None)
+  corrections=[];appended=0
   if seed:
    if seed['contract']!=capture['contract']:raise ValueError('REPLAY_CONTRACT_METADATA_CHANGED')
    keys=['time','open','high','low','close','volume']
    old={row[0]:list(row) for row in zip(*(seed['history'][k] for k in keys))}
    incoming=list(zip(*(capture['history'][k] for k in keys)))
-   # Reject any correction to an already pinned completed bar.
+   # First accepted completed candles remain authoritative for this book.
+   # Provider corrections are audited, never used to repaint prior signals.
    for row in incoming:
-    if row[0] in old and any(number(a)!=number(b) for a,b in zip(old[row[0]][1:],row[1:])):
-     raise ValueError('REPLAY_HISTORY_REVISION_REQUIRES_REVIEW')
-    if row[0] not in old and ts(row[0])>ts(seed['history']['time'][-1]):
-     old[row[0]]=list(row)
+    if row[0] in old:
+     changed=[k for i,k in enumerate(keys[1:],1) if number(old[row[0]][i])!=number(row[i])]
+     if changed:
+      corrections.append(dict(time=row[0],changed_fields=changed,
+       accepted=dict(zip(keys[1:],old[row[0]][1:])),
+       provider_revision=dict(zip(keys[1:],row[1:]))))
+    elif ts(row[0])>ts(seed['history']['time'][-1]):
+     old[row[0]]=list(row);appended+=1
    merged=sorted(old.values(),key=lambda row:ts(row[0]))
    capture=dict(capture,history=dict(capture['history'],**{k:[row[i] for row in merged] for i,k in enumerate(keys)}))
+  # A stable content key makes repeated delivery of the same revision idempotent.
+  audit_path=state/'mes_history_corrections'/RULE_VERSION/(safe+'-'+day+'.json')
+  audit=load(audit_path,dict(policy='PRESERVE_ACCEPTED_LOG_CORRECTIONS_APPEND_NEW',
+   paper_only=True,broker_submissions=0,session_date=day,contract_id=safe,revisions={}))
+  for correction in corrections:
+   revision_id=hashlib.sha256(json.dumps(correction,sort_keys=True).encode()).hexdigest()
+   if revision_id not in audit['revisions']:
+    audit['revisions'][revision_id]=dict(correction,first_observed_at=now.isoformat())
+  if corrections:
+   audit_path.parent.mkdir(parents=True,exist_ok=True)
+   atomic(audit_path,audit)
+  history_update=dict(policy='PRESERVE_ACCEPTED_LOG_CORRECTIONS_APPEND_NEW',
+   revised_overlap_bars=len(corrections),new_completed_bars_appended=appended,
+   unique_logged_corrections=len(audit['revisions']),
+   accepted_candles_preserved=True,
+   corrections_file=str(audit_path.relative_to(root)) if audit['revisions'] else None)
   result=replay(capture,day,now)
+  result['history_update']=history_update
   result['input_sha256']=hashlib.sha256(json.dumps(dict(contract=capture['contract'],history=capture['history']),sort_keys=True).encode()).hexdigest()
   path=state/'mes_delayed_replay_journal.json'
   journal=load(path,dict(mode=MODE,paper_only=True,broker_submissions=0,sessions={}))
