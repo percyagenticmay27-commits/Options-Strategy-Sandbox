@@ -49,6 +49,28 @@ def config(raw=None):
  if c["breakout_consolidation_bars"]<0 or c["reentry_consolidation_bars"]<0:raise ValueError("CONSOLIDATION_COUNT_INVALID")
  return c
 
+NEAR_RETEST_KEYS=("breakout_near_retest_enabled","breakout_max_entry_distance_points","breakout_retest_proximity_points","breakout_near_retest_effective_session")
+def strategy_config(raw,kind,day):
+ """Only breakout's forward cohort changes; other books retain their hashes."""
+ c=config(raw)
+ settings={k:c.pop(k) for k in NEAR_RETEST_KEYS if k in c}
+ if kind=="breakout_test" and settings.get("breakout_near_retest_enabled",False) and day>=settings.get("breakout_near_retest_effective_session","9999-12-31"):
+  for key in ["breakout_max_entry_distance_points","breakout_retest_proximity_points"]:
+   value=number(settings[key])
+   if value<=0 or value%D(".25"):raise ValueError("INVALID_NEAR_RETEST_DISTANCE:"+key)
+  if number(settings["breakout_retest_proximity_points"])>number(settings["breakout_max_entry_distance_points"]):
+   raise ValueError("RETEST_PROXIMITY_EXCEEDS_ENTRY_DISTANCE")
+  c.update(settings)
+ return c
+
+def breakout_entry_rejection(s,bar,c):
+ if s["entry_path"]!="breakout_test" or not c.get("breakout_near_retest_enabled",False):return None
+ up=s["direction"]=="BULLISH"
+ edge=number(s["profile_vah"] if up else s["profile_val"])
+ distance=(bar.open-edge) if up else (edge-bar.open)
+ if distance>number(c["breakout_max_entry_distance_points"]):return "BREAKOUT_ENTRY_TOO_FAR_FROM_VALUE_EDGE"
+ return None
+
 def volume_profile(rows,c):
  """Distribute EACH BAR volume equally over its touched fixed price rows."""
  width=D(".25")*c["row_ticks"];vol={}
@@ -145,6 +167,9 @@ def signal(kind,state,bar,previous,index,profile,c):
    touched=(bar.low<=zhi+tol and bar.high>=vh-tol) if up else (bar.high>=zlo-tol and bar.low<=vl+tol)
   else:
    touched=(bar.low<=vl+tol and bar.high>=zlo-tol) if up else (bar.high>=vh-tol and bar.low<=zhi+tol)
+  if kind=="breakout_test" and c.get("breakout_near_retest_enabled",False):
+   proximity=number(c["breakout_retest_proximity_points"])
+   touched=(bar.low<=vh+proximity and bar.high>=vh-tol) if up else (bar.high>=vl-proximity and bar.low<=vl+tol)
   rejects=(bar.close>bar.open if up else bar.close<bar.open)
   if ready and age>=1 and touched and rejects:
    state.clear();return observed(side,"BREAKOUT_RETEST_HELD" if kind=="breakout_test" else "REENTRY_CONSOLIDATION_RETEST_HELD")
@@ -245,7 +270,7 @@ def replay(capture,day,kind,c,now,starting_equity=None):
   if pending and position is None and start<=bar.timestamp<=end and bar.timestamp<cutoff:
    if equity<number(c["hard_stop_usd"]):reason="PAPER_EQUITY_BELOW_TRADE_RISK"
    elif not next_open_valid(pending,bar):reason="NEXT_OPEN_INVALIDATES_PROFILE_SETUP"
-   else:reason=None
+   else:reason=breakout_entry_rejection(pending,bar,c)
    target=targets(pending,bar.open,c)
    if target is not None and abs(target-bar.open)<D(".25")*c["minimum_target_room_ticks"]:reason="TARGET_TOO_CLOSE"
    if reason:decisions.append(dict(at=bar.timestamp.isoformat(),status="WAIT",reason=reason))
@@ -287,19 +312,9 @@ def replay(capture,day,kind,c,now,starting_equity=None):
 
 def run(day,root=ROOT,now=None):
  root=Path(root);state=root/"state";state.mkdir(parents=True,exist_ok=True);now=now or datetime.now(timezone.utc)
- c=config(load(root/"mes_volume_profile_config.json",None));digest_config=hashlib.sha256(json.dumps(c,sort_keys=True).encode()).hexdigest()
+ raw=load(root/"mes_volume_profile_config.json",None)
  with (state/"mes_volume_profile_shadows.lock").open("a+") as lock:
   fcntl.flock(lock,fcntl.LOCK_EX)
-  activate=state/"mes_volume_profile_activation.json";activation=load(activate,None)
-  if activation is None:
-   activation=dict(activated_at=now.isoformat(),forward_sessions_after=now.astimezone(CT).date().isoformat(),config_sha256=digest_config,paper_only=True,broker_submissions=0)
-   atomic(activate,activation)
-  if activation["config_sha256"]!=digest_config:
-   activate=state/("mes_volume_profile_activation_"+digest_config[:12]+".json")
-   activation=load(activate,None)
-   if activation is None:
-    activation=dict(activated_at=now.isoformat(),forward_sessions_after=now.astimezone(CT).date().isoformat(),config_sha256=digest_config,paper_only=True,broker_submissions=0)
-    atomic(activate,activation)
   base=load(state/"mes_delayed_replay_journal.json",{})
   found=[r for r in base.get("sessions",{}).values() if r.get("signal_rule_version")==BASE_VERSION and r.get("session_date")==day]
   if len(found)!=1:raise ValueError("ONE_MATCHED_BASELINE_SESSION_REQUIRED")
@@ -311,6 +326,18 @@ def run(day,root=ROOT,now=None):
   if digest!=baseline["input_sha256"]:raise ValueError("MATCHED_BASELINE_INPUT_HASH_REQUIRED")
   results={}
   for kind in KINDS:
+   c=strategy_config(raw,kind,day)
+   digest_config=hashlib.sha256(json.dumps(c,sort_keys=True).encode()).hexdigest()
+   activate=state/"mes_volume_profile_activation.json";activation=load(activate,None)
+   if activation is None or activation["config_sha256"]!=digest_config:
+    activate=state/("mes_volume_profile_activation_"+digest_config[:12]+".json")
+    activation=load(activate,None)
+    if activation is None:
+     activation=dict(activated_at=now.isoformat(),forward_sessions_after=now.astimezone(CT).date().isoformat(),config_sha256=digest_config,paper_only=True,broker_submissions=0)
+     # A preinstalled next-session rule is forward eligible on its first day.
+     if c.get("breakout_near_retest_enabled",False):
+      activation["forward_sessions_after"]=(datetime.fromisoformat(c["breakout_near_retest_effective_session"])-timedelta(days=1)).date().isoformat()
+     atomic(activate,activation)
    path=state/("mes_vp_"+kind+"_journal.json")
    journal=load(path,dict(rule_version=VERSION,paper_only=True,broker_submissions=0,sessions={}))
    previous=[r for r in journal["sessions"].values() if r.get("evaluation_scope")=="FORWARD_SESSION" and r.get("config_sha256")==digest_config and r["session_date"]<day]

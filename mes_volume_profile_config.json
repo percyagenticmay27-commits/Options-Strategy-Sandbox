@@ -40,5 +40,9 @@
     "ping_pong": true,
     "breakout_test": true,
     "break_in_test": true
-  }
+  },
+  "breakout_near_retest_enabled": true,
+  "breakout_max_entry_distance_points": "4",
+  "breakout_retest_proximity_points": "1",
+  "breakout_near_retest_effective_session": "2026-12-10"
 }
