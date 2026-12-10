@@ -1,4 +1,4 @@
-"""Run six independent MES delayed-replay books; no option-data dependency."""
+"""Run seven independent MES delayed-replay books; no option-data dependency."""
 import argparse,json
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
@@ -50,7 +50,7 @@ def run(root=ROOT,now=None,source=None,*,runners=None):
   except (ValueError,KeyError,TypeError,OSError,ArithmeticError) as exc:
    report['books'][name]={'status':'FAILED','reason':str(exc)}
  ok=all(x['status']=='COMPLETED' for x in report['books'].values())
- return finish('ALL_SIX_MES_BOOKS_UPDATED' if ok else 'MES_SHADOW_PARTIAL_FAILURE',
+ return finish('ALL_SEVEN_MES_BOOKS_UPDATED' if ok else 'MES_SHADOW_PARTIAL_FAILURE',
   'INDEPENDENT_OF_OPTION_REFRESH')
 
 if __name__=='__main__':

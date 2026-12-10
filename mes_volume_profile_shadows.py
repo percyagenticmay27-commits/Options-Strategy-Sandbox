@@ -1,4 +1,4 @@
-"""Three isolated, five-minute MES OHLCV-profile approximation shadows.
+"""Four isolated, five-minute MES OHLCV-profile approximation shadows.
 
 No broker orders. Previous NY cash-session profiles are frozen before signals.
 All fills use real native MES OHLC, with explicitly conservative bar ordering.
@@ -13,7 +13,8 @@ from mes_ema_paper import CT,number,ts
 from forward_paper import atomic,load
 
 VERSION="MES_VP_APPROX_THREE_SHADOWS_V1_20261204"
-KINDS=("ping_pong","breakout_test","break_in_test")
+ORIGINAL_KINDS=("ping_pong","breakout_test","break_in_test")
+KINDS=ORIGINAL_KINDS+("ping_pong_open",)
 MODEL="OHLCV_UNIFORM_BIN_APPROXIMATION_NOT_MEASURED_VOLUME_AT_PRICE"
 DEFAULTS=dict(enabled=True,value_area_pct="70",row_ticks=4,lookback_sessions=1,
  profile_session_start_ct="08:30",profile_session_end_ct="15:00",
@@ -27,7 +28,7 @@ DEFAULTS=dict(enabled=True,value_area_pct="70",row_ticks=4,lookback_sessions=1,
  minimum_target_room_ticks=2,consecutive_loss_filter=False,max_consecutive_losses=2,
  chop_filter=False,chop_lookback=12,chop_max_efficiency="0.35",
  trend_filter=False,trend_ema_length=20,minimum_monthly_activity_target=15,
- enabled_strategies={k:True for k in KINDS})
+ enabled_strategies={k:True for k in ORIGINAL_KINDS})
 
 def config(raw=None):
  c={**DEFAULTS,**(raw or {})}
@@ -53,6 +54,10 @@ NEAR_RETEST_KEYS=("breakout_near_retest_enabled","breakout_max_entry_distance_po
 def strategy_config(raw,kind,day):
  """Only breakout's forward cohort changes; other books retain their hashes."""
  c=config(raw)
+ opening_enabled=c.pop("opening_ping_pong_enabled",True)
+ if kind=="ping_pong_open":
+  c["entry_start_ct"]="08:30"
+  c["enabled_strategies"]={**c["enabled_strategies"],"ping_pong_open":bool(opening_enabled)}
  settings={k:c.pop(k) for k in NEAR_RETEST_KEYS if k in c}
  if kind=="breakout_test" and settings.get("breakout_near_retest_enabled",False) and day>=settings.get("breakout_near_retest_effective_session","9999-12-31"):
   for key in ["breakout_max_entry_distance_points","breakout_retest_proximity_points"]:
@@ -142,7 +147,7 @@ def signal(kind,state,bar,previous,index,profile,c):
  def observed(side,reason):
   return dict(base,status="SIGNAL_OBSERVED",reason=reason,direction=side,
    signal_bar_start=bar.timestamp.isoformat(),frozen_profile=profile)
- if kind=="ping_pong":
+ if kind in ("ping_pong","ping_pong_open"):
   # Prior close, open AND close inside value; wick probes are allowed.
   if inside(before) and inside(bar.open) and inside(bar.close):
    if zlo-tol<=bar.low<=vl+tol and bar.close>bar.open:
@@ -194,7 +199,7 @@ def next_open_valid(s,bar):
 
 def targets(s,entry,c):
  up=s["direction"]=="BULLISH";values=[]
- if c["rotation_target_enabled"] and s["entry_path"] in ("ping_pong","break_in_test"):
+ if c["rotation_target_enabled"] and s["entry_path"] in ("ping_pong","ping_pong_open","break_in_test"):
   values.append(number(s["profile_vah"] if up else s["profile_val"]))
  if number(c["take_profit_usd"])>0:values.append(entry+(D(1) if up else D(-1))*number(c["take_profit_usd"])/5)
  good=[p for p in values if (p>entry if up else p<entry)]
@@ -235,13 +240,13 @@ def manage(p,bar,cutoff,c):
 
 def filters(s,prefix,losses,c):
  if c["consecutive_loss_filter"] and losses>=c["max_consecutive_losses"]:return "CONSECUTIVE_LOSS_LOCKOUT"
- if c["chop_filter"] and s["entry_path"]=="ping_pong":
+ if c["chop_filter"] and s["entry_path"] in ("ping_pong","ping_pong_open"):
   n=c["chop_lookback"]
   if len(prefix)<n+1:return "CHOP_WARMUP_REQUIRED"
   closes=[b.close for b in prefix[-n-1:]];distance=sum(abs(b-a) for a,b in zip(closes,closes[1:]))
   efficiency=abs(closes[-1]-closes[0])/distance if distance else D(0)
   if efficiency>number(c["chop_max_efficiency"]):return "ROTATION_CHOP_FILTER"
- if c["trend_filter"] and s["entry_path"]!="ping_pong":
+ if c["trend_filter"] and s["entry_path"] not in ("ping_pong","ping_pong_open"):
   n=c["trend_ema_length"]
   if len(prefix)<n:return "TREND_WARMUP_REQUIRED"
   avg=prefix[0].close;alpha=D(2)/D(n+1)

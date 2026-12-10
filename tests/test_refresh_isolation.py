@@ -22,7 +22,7 @@ def test_stale_option_request_cannot_block_six_mes_books(tmp_path):
  clock,fns=setup(tmp_path)
  atomic(tmp_path/'state/refresh_request.json',{'status':'PENDING_CONNECTOR_REFRESH'})
  r=mes_run(tmp_path,clock,runners=fns)
- assert r['status']=='ALL_SIX_MES_BOOKS_UPDATED'
+ assert r['status']=='ALL_SEVEN_MES_BOOKS_UPDATED'
  for fn in fns.values():fn.assert_called_once()
  assert r['option_refresh_can_block_mes'] is False
 
@@ -62,11 +62,11 @@ def test_bad_shadow_hash_is_reported_and_later_shadow_runs(tmp_path):
 
 def test_option_priority_or_exception_does_not_stop_mes(tmp_path):
  calls=[]
- def mes(**kw):calls.append('mes');return {'status':'ALL_SIX_MES_BOOKS_UPDATED'}
+ def mes(**kw):calls.append('mes');return {'status':'ALL_SEVEN_MES_BOOKS_UPDATED'}
  def options(**kw):calls.append('options');raise ValueError('STALE_OPTIONS_OR_PRIORITY')
  r=checkpoint(tmp_path,NOW,mes=mes,options=options)
  assert calls==['mes','options']
- assert r['mes']['status']=='ALL_SIX_MES_BOOKS_UPDATED'
+ assert r['mes']['status']=='ALL_SEVEN_MES_BOOKS_UPDATED'
  assert r['options']['status']=='FAILED'
  assert r['broker_submissions']==0
 
