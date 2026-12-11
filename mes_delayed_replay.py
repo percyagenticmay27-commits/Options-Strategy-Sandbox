@@ -126,6 +126,12 @@ def replay(capture,day,now=None,*,signal_fn=ema_250_450,entry_guard=None):
    estimated_win_rate_pct=str(D(100)*wins/len(vals)) if vals else None,
    estimated_gross_pnl_usd=str(sum(vals,D(0))),net_pnl_usd=None))
 
+def same_mes_contract(accepted,incoming):
+ """MES-prefixed display labels may vary; all other contract fields must match."""
+ if not isinstance(accepted,dict) or not isinstance(incoming,dict):return False
+ if any(str(c.get('symbol',''))[:3]!='MES' for c in [accepted,incoming]):return False
+ return dict(accepted,symbol='MES')==dict(incoming,symbol='MES')
+
 def run(source,day,root=ROOT,now=None):
  root=Path(root);state=root/'state';state.mkdir(parents=True,exist_ok=True)
  capture=json.loads(Path(source).read_text())
@@ -145,8 +151,11 @@ def run(source,day,root=ROOT,now=None):
   seed_path=state/'mes_delayed_replay_inputs'/RULE_VERSION/(safe+'-'+day+'.json')
   seed=load(seed_path,None)
   corrections=[];appended=0
+  provider_symbol=capture['contract']['symbol']
   if seed:
-   if seed['contract']!=capture['contract']:raise ValueError('REPLAY_CONTRACT_METADATA_CHANGED')
+   if not same_mes_contract(seed['contract'],capture['contract']):raise ValueError('REPLAY_CONTRACT_METADATA_CHANGED')
+   # Retain accepted identity/label for stable hashes; keep the raw provider capture unchanged.
+   capture=dict(capture,contract=dict(seed['contract']))
    keys=['time','open','high','low','close','volume']
    old={row[0]:list(row) for row in zip(*(seed['history'][k] for k in keys))}
    incoming=list(zip(*(capture['history'][k] for k in keys)))
@@ -180,6 +189,9 @@ def run(source,day,root=ROOT,now=None):
    accepted_candles_preserved=True,
    corrections_file=str(audit_path.relative_to(root)) if audit['revisions'] else None)
   result=replay(capture,day,now)
+  history_update['contract_symbol_comparison']=dict(policy='FIRST_THREE_CHARACTERS_MES_OTHER_METADATA_EXACT',
+   provider_symbol=provider_symbol,accepted_symbol=capture['contract']['symbol'],
+   alias_accepted=provider_symbol!=capture['contract']['symbol'])
   result['history_update']=history_update
   result['input_sha256']=hashlib.sha256(json.dumps(dict(contract=capture['contract'],history=capture['history']),sort_keys=True).encode()).hexdigest()
   path=state/'mes_delayed_replay_journal.json'

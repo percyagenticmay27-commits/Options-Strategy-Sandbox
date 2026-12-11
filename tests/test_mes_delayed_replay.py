@@ -116,7 +116,7 @@ def test_correction_policy_keeps_contract_and_malformed_data_checks(tmp_path):
  c=capture();p=tmp_path/'in.json';p.write_text(json.dumps(c))
  clock=NOW+timedelta(minutes=30)
  run(p,'2026-11-24',tmp_path,clock)
- c['contract']['symbol']='MES-CHANGED';p.write_text(json.dumps(c))
+ c['contract']['contract_month']='202703';p.write_text(json.dumps(c))
  with pytest.raises(ValueError,match='CONTRACT_METADATA_CHANGED'):run(p,'2026-11-24',tmp_path,clock)
  c=capture();c['history']['close'][-1]='999999';p.write_text(json.dumps(c))
  with pytest.raises(ValueError,match='INVALID_OHLCV'):run(p,'2026-11-24',tmp_path,clock)
@@ -163,3 +163,34 @@ def test_publisher_uses_eth_warmup_without_requiring_450_rth_bars(tmp_path):
  result=publish(path,tmp_path,NOW,run=False)
  assert result['completed_rth_bars']<450
  assert result['entry_bar_problem'] is None
+
+@pytest.mark.parametrize('symbol',['MES','MESZ6','MESH7','MES-CHANGED'])
+def test_mes_symbol_first_three_characters_do_not_repaint_pinned_contract(tmp_path,symbol):
+ import json
+ from mes_delayed_replay import same_mes_contract
+ c=capture();c['contract']['symbol']='MES';p=tmp_path/'capture.json';p.write_text(json.dumps(c))
+ clock=NOW+timedelta(minutes=30);before=run(p,'2026-11-24',tmp_path,clock)
+ seed=next((tmp_path/'state/mes_delayed_replay_inputs').rglob('*.json'))
+ original=json.loads(seed.read_text());c['contract']['symbol']=symbol;p.write_text(json.dumps(c))
+ after=run(p,'2026-11-24',tmp_path,clock)
+ assert before['input_sha256']==after['input_sha256'] and before['revision']==after['revision']
+ for k in ['completed','open_estimate','decisions','performance']:assert after[k]==before[k]
+ assert json.loads(seed.read_text())['contract']==original['contract']
+ assert json.loads(p.read_text())['contract']['symbol']==symbol
+ assert after['history_update']['contract_symbol_comparison']['provider_symbol']==symbol
+ append(c,NOW,D('5053'));p.write_text(json.dumps(c));extended=run(p,'2026-11-24',tmp_path,clock)
+ assert extended['market_data_through']>before['market_data_through']
+ assert json.loads(seed.read_text())['contract']==original['contract']
+
+@pytest.mark.parametrize('key,value',[('contract_id',999),('exchange','OTHER'),('contract_month','202703'),('last_trading_date','20270319')])
+def test_mes_alias_cannot_bypass_contract_identity_fields(key,value):
+ from mes_delayed_replay import same_mes_contract
+ old=capture()['contract'];new=dict(old,symbol='MES')
+ new[key]=value
+ assert not same_mes_contract(old,new)
+
+@pytest.mark.parametrize('symbol',['ES','NQ','M2K','mesZ6','',None])
+def test_non_mes_symbols_are_not_aliases(symbol):
+ from mes_delayed_replay import same_mes_contract
+ old=capture()['contract']
+ assert not same_mes_contract(old,dict(old,symbol=symbol))
