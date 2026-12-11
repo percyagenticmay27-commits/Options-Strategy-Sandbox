@@ -14,7 +14,7 @@ def setup(root):
  c=capture();c['archived_at']=clock.isoformat()
  atomic(root/'state/mes_ibkr_diagnostic_capture.json',c)
  result={'market_data_through':NOW.isoformat(),'input_sha256':'accepted','performance':{}}
- fns={name:Mock(return_value=result.copy()) for name in ['baseline','ha','ema20_hma21','volume_profile']}
+ fns={name:Mock(return_value=result.copy()) for name in ['baseline','ha','ema20_hma21','volume_profile','hma21_dual']}
  return clock,fns
 
 
@@ -22,7 +22,7 @@ def test_stale_option_request_cannot_block_six_mes_books(tmp_path):
  clock,fns=setup(tmp_path)
  atomic(tmp_path/'state/refresh_request.json',{'status':'PENDING_CONNECTOR_REFRESH'})
  r=mes_run(tmp_path,clock,runners=fns)
- assert r['status']=='ALL_SEVEN_MES_BOOKS_UPDATED'
+ assert r['status']=='ALL_EIGHT_MES_BOOKS_UPDATED'
  for fn in fns.values():fn.assert_called_once()
  assert r['option_refresh_can_block_mes'] is False
 
@@ -39,7 +39,7 @@ def test_missing_baseline_input_does_not_invent_shadow_trades(tmp_path):
  clock,fns=setup(tmp_path);fns['baseline'].side_effect=ValueError('NATIVE_MES_DATA_MISSING')
  r=mes_run(tmp_path,clock,runners=fns)
  assert r['status']=='MES_BASELINE_DATA_REQUIRED'
- for name in ['ha','ema20_hma21','volume_profile']:fns[name].assert_not_called()
+ for name in ['ha','ema20_hma21','volume_profile','hma21_dual']:fns[name].assert_not_called()
 
 
 def test_old_capture_and_horizon_cannot_be_mislabeled_current(tmp_path):
@@ -62,11 +62,11 @@ def test_bad_shadow_hash_is_reported_and_later_shadow_runs(tmp_path):
 
 def test_option_priority_or_exception_does_not_stop_mes(tmp_path):
  calls=[]
- def mes(**kw):calls.append('mes');return {'status':'ALL_SEVEN_MES_BOOKS_UPDATED'}
+ def mes(**kw):calls.append('mes');return {'status':'ALL_EIGHT_MES_BOOKS_UPDATED'}
  def options(**kw):calls.append('options');raise ValueError('STALE_OPTIONS_OR_PRIORITY')
  r=checkpoint(tmp_path,NOW,mes=mes,options=options)
  assert calls==['mes','options']
- assert r['mes']['status']=='ALL_SEVEN_MES_BOOKS_UPDATED'
+ assert r['mes']['status']=='ALL_EIGHT_MES_BOOKS_UPDATED'
  assert r['options']['status']=='FAILED'
  assert r['broker_submissions']==0
 
@@ -116,3 +116,17 @@ def test_flat_books_still_refresh_during_entry_window(tmp_path):
 def test_missing_book_state_cannot_disable_management_refresh(tmp_path):
  from option_refresh_state import required
  assert required(tmp_path,NOW.replace(hour=20,minute=0))[0]
+
+
+def test_new_dual_hma_shadow_has_independent_failure_status(tmp_path):
+ clock,fns=setup(tmp_path);fns['hma21_dual'].side_effect=ValueError('HMA_WARMUP_MISSING')
+ r=mes_run(tmp_path,clock,runners=fns)
+ assert r['status']=='MES_SHADOW_PARTIAL_FAILURE'
+ assert r['books']['hma21_dual']['reason']=='HMA_WARMUP_MISSING'
+ for name in ['baseline','ha','ema20_hma21','volume_profile']:fns[name].assert_called_once()
+
+
+def test_new_hma_runs_even_if_volume_profile_fails(tmp_path):
+ clock,fns=setup(tmp_path);fns['volume_profile'].side_effect=ValueError('PROFILE_UNAVAILABLE')
+ mes_run(tmp_path,clock,runners=fns)
+ fns['hma21_dual'].assert_called_once()
