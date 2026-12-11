@@ -73,7 +73,7 @@ def context_for(frame,research,now):
             'completed_bars':len(times),'current_session_bars':len(today_rows),'last_completed_bar_close_at':(times[-1]+timedelta(minutes=5)).isoformat(),
             'direction':direction,'target':str(target*ratio),'ema50':str(ema*ratio),
             'ema50_slope':str(slope*ratio),'vwap':str(vwap*ratio),
-            'relative_volume':str(relative),'target_source':'COMPLETED_5M_BAR_VOLUME_BIN_PROXY_OR_20_BAR_RANGE',
+            'relative_volume':str(relative),'relative_volume_filter_enabled':False,'target_source':'COMPLETED_5M_BAR_VOLUME_BIN_PROXY_OR_20_BAR_RANGE',
             'volume_profile_method':'BAR_TYPICAL_PRICE_BIN_APPROXIMATION_NOT_TICK_VPOC',
             'contemporaneous_index_to_spy_spot_ratio':str(ratio),
             'underlying_price_timestamp':q['venue_last_trade_time'],

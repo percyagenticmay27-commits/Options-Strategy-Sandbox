@@ -27,7 +27,8 @@ def candidate(frame,now):
     base={'strategy':'BWB_0DTE','symbol':frame.get('symbol'),'at':iso(now),
           'status':'REJECTED','reason':'NO_QUALIFIED_BROKEN_WING',
           'paper_only':True,'paper_entry':False,'broker_submissions':0,
-          'purchase_limit_usd':'500.00','max_defined_risk_usd':'500.00'}
+          'purchase_limit_usd':'500.00','max_defined_risk_usd':'500.00',
+          'relative_volume_filter_enabled':False}
     if not market_open(frame,now):base.update(status='DATA_UNAVAILABLE',reason='SESSION_UNAVAILABLE');return base
     ct=now.astimezone(CT)
     if not START<=ct.time()<END:base['reason']='OUTSIDE_BWB_ENTRY_WINDOW';return base
@@ -46,8 +47,8 @@ def candidate(frame,now):
         base['reason']='BWB_DIRECTION_OR_TARGET_UNCONFIRMED';return base
     try:
         target=number(ctx['target']);ema=number(ctx['ema50']);slope=number(ctx['ema50_slope']);vwap=number(ctx['vwap'])
-        relvol=number(ctx['relative_volume'])
-        if relvol<D('1') or (direction=='UP' and not(spot>vwap and spot>ema and slope>0 and target>spot)) or (direction=='DOWN' and not(spot<vwap and spot<ema and slope<0 and target<spot)):
+        # Relative volume is informational only under the user's December11 rule.
+        if (direction=='UP' and not(spot>vwap and spot>ema and slope>0 and target>spot)) or (direction=='DOWN' and not(spot<vwap and spot<ema and slope<0 and target<spot)):
             base['reason']='BWB_MOMENTUM_NOT_CONFIRMED';return base
     except (TypeError,ValueError,KeyError):
         base.update(status='DATA_UNAVAILABLE',reason='BWB_INVALID_TARGET_CONTEXT');return base

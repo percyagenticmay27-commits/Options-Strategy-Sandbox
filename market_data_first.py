@@ -126,11 +126,11 @@ def plan(raw,session,now):
                 'independent_paper_book':True,
                 'paper_ledger':'state/bearish_call_shadow_ledger.json'}
             b=context_for(frame,raw,now)
-            volok=b.get('ready') and D(b.get('relative_volume','0'))>=1
-            report['strategies']['BWB_'+symbol]={'status':'COLLECT_OPTIONS' if volok else 'WAIT' if b.get('ready') or b.get('reason') in {'BWB_VWAP_EMA50_CONFLICT','BWB_NO_FORWARD_PRICE_TARGET'} else 'FETCH_MARKET_DATA_REQUIRED',
-                'reason':b.get('reason') if not b.get('ready') else 'BWB_CONTEXT_CONFIRMED' if volok else 'BWB_RELATIVE_VOLUME_BELOW_ONE',
-                'rights':['call' if b['direction']=='UP' else 'put'] if volok else [],
-                'spot':index['value'],'context':b,'strike_policy':'AUTHENTIC_THREE_STRIKE_UNEQUAL_WING_LADDER_AROUND_PROJECTED_TARGET;BUY_1_SELL_2_BUY_1;500_MAX_RISK'}
+            context_ready=b.get('ready')  # Relative volume no longer vetoes BWB collection.
+            report['strategies']['BWB_'+symbol]={'status':'COLLECT_OPTIONS' if context_ready else 'WAIT' if b.get('ready') or b.get('reason') in {'BWB_VWAP_EMA50_CONFLICT','BWB_NO_FORWARD_PRICE_TARGET'} else 'FETCH_MARKET_DATA_REQUIRED',
+                'reason':b.get('reason') if not b.get('ready') else 'BWB_CONTEXT_CONFIRMED',
+                'rights':['call' if b['direction']=='UP' else 'put'] if context_ready else [],
+                'relative_volume_filter_enabled':False,'spot':index['value'],'context':b,'strike_policy':'AUTHENTIC_THREE_STRIKE_UNEQUAL_WING_LADDER_AROUND_PROJECTED_TARGET;BUY_1_SELL_2_BUY_1;500_MAX_RISK'}
         except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
             for strategy in ('CREDIT_','BEAR_CALL_CREDIT_SHADOW_','BWB_'):
                 report['strategies'][strategy+symbol]={'status':'FETCH_MARKET_DATA_REQUIRED','reason':str(exc),'rights':[]}
