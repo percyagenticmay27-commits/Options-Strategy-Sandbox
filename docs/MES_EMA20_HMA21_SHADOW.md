@@ -43,6 +43,8 @@ Range-return exit disabled until11:00, because fixed range unknown earlier;
 hard stop, trailing and time exits remain active.
 Exit14:55CT or five minutes before NY cash close, whichever earlier.
 
+Additional exit effective 2026-12-14T18:15:31.932706+00:00: a completed real15m close strictly BELOW the current15m EMA20 closes a long; strictly ABOVE closes a short. A wick, touch/equality, unfinished15m candle, or five-minute-only close does not trigger. No candle-color, fresh-cross, profit, or hourly-HMA requirement. Exit is estimated at that completed15m close. Existing five-minute hard/trailing/range/time exits run first; no same-close reversal. Earlier recorded decisions retain their original policy; replay cannot retroactively apply this addition. The result records the exit-policy ID and effective timestamp.
+
 ## State and scheduling
 From Sandbox after each successful current-day corrected baseline replay:
  /home/tradebot/Trade-Option-Bot/.venv/bin/python mes_ema20_hma21_shadow.py --date YYYY-MM-DD

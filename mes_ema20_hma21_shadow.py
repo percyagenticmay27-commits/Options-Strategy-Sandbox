@@ -26,6 +26,8 @@ ENTRY_END=time(14,30)
 RANGE_START=time(8,30)
 RANGE_END=time(11)
 EMA_WARMUP=100
+EMA20_CLOSE_EXIT_EFFECTIVE_AT=datetime.fromisoformat('2026-12-14T18:15:31.932706+00:00')
+EMA20_CLOSE_EXIT_POLICY="OPPOSITE_COMPLETED_15M_CLOSE_V1"
 
 def aggregate(rows,minutes,now):
  """Only complete exact-grid buckets. Missing constituents are never filled."""
@@ -137,6 +139,28 @@ def manage_shadow(position,bar,cutoff,fixed_range):
  position.update(working)
  return result
 
+
+def ema20_price_exit(position,rows,now):
+ """Exit at a completed real15m close strictly opposite its current EMA20.
+
+ Historical decisions before deployment retain their original exit policy.
+ This exit depends only on EMA evidence, never hourly HMA availability.
+ """
+ if now<EMA20_CLOSE_EXIT_EFFECTIVE_AT or now.second or now.microsecond or now.minute%15:return None
+ completed=[b for b in rows if b.timestamp+timedelta(minutes=5)<=now]
+ q=aggregate(completed,15,now)
+ if len(q)<EMA_WARMUP or q[-1].timestamp+timedelta(minutes=15)!=now:return None
+ value=ema([b.close for b in q],20)[-1];close=q[-1].close
+ bull=position['direction']=='BULLISH'
+ if not (close<value if bull else close>value):return None
+ return dict(position,status='CLOSED_ESTIMATE',exit_price=str(close),
+  closed_market_at=now.isoformat(),exit_bar_start=(now-timedelta(minutes=5)).isoformat(),
+  exit_time_precision='COMPLETED_15MIN_CLOSE_NOT_EXECUTION_TIMESTAMP',
+  exit_reason='PRICE_CLOSE_BELOW_EMA20' if bull else 'PRICE_CLOSE_ABOVE_EMA20',
+  exit_signal_timeframe='15minute',exit_ema20=str(value),exit_signal_close=str(close),
+  estimated_gross_pnl_usd=str((close-number(position['entry_price']))*(D(1) if bull else D(-1))*5),net_pnl_usd=None)
+
+
 def replay(capture,day,now):
  c,h,rows,cal=native_rows(capture,now)
  if day>now.astimezone(CT).date().isoformat():raise ValueError("FUTURE_REPLAY_DATE")
@@ -177,6 +201,9 @@ def replay(capture,day,now):
    done=manage_shadow(position,bar,cutoff,fixed_range)
    if done:completed.append(done);position=None;exited=True
   prefix.append(bar);end=bar.timestamp+timedelta(minutes=5)
+  if position is not None:
+   done=ema20_price_exit(position,prefix,end)
+   if done:completed.append(done);position=None;exited=True
   if position is None and not exited and entries<2 and end<=entry_end and end<cutoff and end.minute%15==0:
    signal=evaluate(prefix,end);decisions.append(dict(market_at=end.isoformat(),**signal))
    if signal["status"]=="SIGNAL_OBSERVED":pending=signal
@@ -188,6 +215,7 @@ def replay(capture,day,now):
   range_start=opened.isoformat(),range_end=range_end.isoformat(),
   range_low=str(fixed_range[0]) if fixed_range else None,range_high=str(fixed_range[1]) if fixed_range else None,
   entry_timeframe="15minute",risk_timeframe="5minute",ema_session="EXTENDED_HOURS",hma_session="EXTENDED_HOURS",
+  ema20_close_exit_policy=EMA20_CLOSE_EXIT_POLICY,ema20_close_exit_effective_at=EMA20_CLOSE_EXIT_EFFECTIVE_AT.isoformat(),
   completed=completed,open_estimate=position,pending_signal=pending,decisions=decisions,
   status="REPLAY_COMPLETE" if today[-1].timestamp+timedelta(minutes=5)>=closed else "DELAYED_SESSION_IN_PROGRESS",
   limitations=LIMITATIONS+["EMA20/HMA21 signals use only completed fifteen-minute and hourly buckets.",

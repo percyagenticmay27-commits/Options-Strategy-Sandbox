@@ -185,3 +185,72 @@ def test_next_open_wrong_side_cancels_without_fake_fill(monkeypatch):
  r=replay(capture(),DAY,NOW)
  assert r["performance"]["closed"]==0 and r["open_estimate"] is None
  assert any(x["reason"]=="NEXT_REAL_OPEN_INVALIDATES_SIGNAL" for x in r["decisions"])
+
+
+def ema_exit_rows(last_close=5000):
+ rows=[Bar(START+timedelta(minutes=5*i),D(5000),D(5001),D(4999),D(5000),100) for i in range(360)]
+ rows[-1]=replace(rows[-1],high=max(D(5001),D(last_close)),low=min(D(4999),D(last_close)),close=D(last_close))
+ return rows,rows[-1].timestamp+timedelta(minutes=5)
+
+@pytest.mark.parametrize('short',[False,True])
+def test_opposite_ema_close_exits_long_and_short_without_profit_gate(monkeypatch,short):
+ import mes_ema20_hma21_shadow as m
+ monkeypatch.setattr(m,'EMA20_CLOSE_EXIT_EFFECTIVE_AT',START)
+ rows,clock=ema_exit_rows(5010 if short else 4990)
+ p=position();p['direction']='BEARISH' if short else 'BULLISH'
+ r=m.ema20_price_exit(p,rows,clock)
+ assert r['exit_reason']==('PRICE_CLOSE_ABOVE_EMA20' if short else 'PRICE_CLOSE_BELOW_EMA20')
+ assert D(r['exit_price'])==rows[-1].close
+ assert D(r['estimated_gross_pnl_usd'])==-50
+ assert datetime.fromisoformat(r['closed_market_at'])==clock
+ assert r['exit_signal_timeframe']=='15minute'
+
+@pytest.mark.parametrize('short',[False,True])
+def test_ema_exit_ignores_wick_touch_forming_or_missing_candle(monkeypatch,short):
+ import mes_ema20_hma21_shadow as m
+ monkeypatch.setattr(m,'EMA20_CLOSE_EXIT_EFFECTIVE_AT',START)
+ rows,clock=ema_exit_rows();p=position();p['direction']='BEARISH' if short else 'BULLISH'
+ rows[-1]=replace(rows[-1],high=D(5020),low=D(4980))
+ assert m.ema20_price_exit(p,rows,clock) is None
+ rows,clock=ema_exit_rows(5010 if short else 4990)
+ assert m.ema20_price_exit(p,rows,clock-timedelta(minutes=5)) is None
+ assert m.ema20_price_exit(p,rows[:-1],clock) is None
+
+
+def test_ema_exit_is_forward_effective_and_cannot_see_future(monkeypatch):
+ import mes_ema20_hma21_shadow as m
+ rows,clock=ema_exit_rows(4990)
+ monkeypatch.setattr(m,'EMA20_CLOSE_EXIT_EFFECTIVE_AT',clock+timedelta(seconds=1))
+ assert m.ema20_price_exit(position(),rows,clock) is None
+ monkeypatch.setattr(m,'EMA20_CLOSE_EXIT_EFFECTIVE_AT',START)
+ before=m.ema20_price_exit(position(),rows,clock)
+ future=replace(rows[-1],timestamp=clock,close=D(9000),high=D(9001))
+ assert m.ema20_price_exit(position(),rows+[future],clock)==before
+
+
+def test_replay_calls_ema_exit_at_completed_close_and_does_not_reverse(monkeypatch):
+ import mes_ema20_hma21_shadow as m
+ seen=[]
+ def exit_once(p,rows,clock):
+  if clock.minute%15:return None
+  assert rows[-1].timestamp+timedelta(minutes=5)==clock
+  seen.append(clock)
+  return dict(p,status='CLOSED_ESTIMATE',exit_reason='PRICE_CLOSE_BELOW_EMA20',
+   exit_price=str(rows[-1].close),closed_market_at=clock.isoformat(),estimated_gross_pnl_usd='0',net_pnl_usd=None)
+ monkeypatch.setattr(m,'ema20_price_exit',exit_once)
+ r=m.replay(capture(),DAY,NOW)
+ assert seen and r['completed'][0]['exit_reason']=='PRICE_CLOSE_BELOW_EMA20'
+ for p in r['completed']:
+  assert not any(x.get('opened_market_at')==p['closed_market_at'] for x in r['completed'] if x is not p)
+
+
+def test_hard_stop_remains_first_before_ema_exit(monkeypatch):
+ import mes_ema20_hma21_shadow as m
+ original=m.manage_shadow
+ def force_stop(p,bar,cutoff,fixed_range):
+  return dict(p,status='CLOSED_ESTIMATE',exit_reason='REPLAY_HARD_STOP',exit_price=str(bar.close),
+   closed_market_at=(bar.timestamp+timedelta(minutes=5)).isoformat(),estimated_gross_pnl_usd='-100',net_pnl_usd=None)
+ def unexpected(*args):raise AssertionError('EMA exit must not run after a prior stop')
+ monkeypatch.setattr(m,'manage_shadow',force_stop);monkeypatch.setattr(m,'ema20_price_exit',unexpected)
+ r=m.replay(capture(),DAY,NOW)
+ assert r['completed'] and all(p['exit_reason']=='REPLAY_HARD_STOP' for p in r['completed'])
