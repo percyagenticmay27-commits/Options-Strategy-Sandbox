@@ -18,7 +18,7 @@ PREFIX='mes_hma21_dual_shadow'
 SETTINGS=dict(fast_hma_length=21,hour_hma_length=21,entry_timeframe_minutes=15,
  risk_timeframe_minutes=5,quantity=1,max_daily_entries=2,hard_stop_usd='100',
  trailing_trigger_usd='50',trailing_distance_usd='35',take_profit_usd=None,
- session='NY_CASH_ONLY',indicator_history='NATIVE_ETH_COMPLETED',hour_alignment='UTC_TOP_OF_HOUR')
+ session='NY_CASH_ONLY',entry_cutoff_ct='13:00',indicator_history='NATIVE_ETH_COMPLETED',hour_alignment='UTC_TOP_OF_HOUR')
 
 
 def indicator_snapshot(rows,now):
@@ -123,13 +123,19 @@ def manage_risk(p,bar,session_close):
     return None
 
 
+def entry_cutoff(opened,session_close):
+    """Allow actual next-open entries through 13:00 CT, respecting early closes."""
+    local_cutoff=opened.astimezone(CT).replace(hour=13,minute=0,second=0,microsecond=0)
+    return min(local_cutoff,session_close-timedelta(minutes=15))
+
+
 def replay(capture,day,now):
     contract,history,rows,cal=native_rows(capture,now)
     if day>now.astimezone(CT).date().isoformat():raise ValueError('FUTURE_REPLAY_DATE')
     if contract['last_trading_date']<=day.replace('-',''):raise ValueError('CONTRACT_EXPIRED')
     if not cal.is_session(day):raise ValueError('NO_CASH_SESSION')
     opened=cal.session_open(day).to_pydatetime();session_close=cal.session_close(day).to_pydatetime()
-    entry_end=session_close-timedelta(minutes=15)
+    entry_end=entry_cutoff(opened,session_close)
     today=[b for b in rows if opened<=b.timestamp<session_close]
     if not today or today[0].timestamp!=opened or any(b.timestamp-a.timestamp!=timedelta(minutes=5) for a,b in zip(today,today[1:])):
         raise ValueError('CURRENT_SESSION_NATIVE_GRID_INCOMPLETE')

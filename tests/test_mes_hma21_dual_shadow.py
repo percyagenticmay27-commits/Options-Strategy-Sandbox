@@ -164,3 +164,16 @@ def test_early_close_calendar_forces_flat_without_overnight_hold(monkeypatch):
  assert r['mandatory_exit']==day+'T18:00:00+00:00'
  assert r['entries']==1 and not r['open_estimate']
  assert all(datetime.fromisoformat(p['closed_market_at'])<=datetime.fromisoformat(r['mandatory_exit']) for p in r['completed'])
+
+
+@pytest.mark.parametrize('opened,closed,expected',[
+ ('2026-12-14T14:30:00+00:00','2026-12-14T21:00:00+00:00','2026-12-14T19:00:00+00:00'),
+ ('2026-07-14T13:30:00+00:00','2026-07-14T20:00:00+00:00','2026-07-14T18:00:00+00:00'),
+ ('2026-11-27T14:30:00+00:00','2026-11-27T18:00:00+00:00','2026-11-27T17:45:00+00:00'),
+])
+def test_entry_cutoff_1300_ct_handles_dst_and_early_close(opened,closed,expected):
+ actual=m.entry_cutoff(datetime.fromisoformat(opened),datetime.fromisoformat(closed))
+ assert actual==datetime.fromisoformat(expected)
+ assert actual < datetime.fromisoformat(closed)
+ assert m.SETTINGS['max_daily_entries']==2
+ assert m.SETTINGS['entry_cutoff_ct']=='13:00'
