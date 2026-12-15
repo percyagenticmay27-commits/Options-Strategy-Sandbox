@@ -1,4 +1,4 @@
-"""Run eight independent MES delayed-replay books; no option-data dependency."""
+"""Run nine independent MES delayed-replay books; no option-data dependency."""
 import argparse,json
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
@@ -8,6 +8,7 @@ from mes_ha_entry_shadow import run as ha
 from mes_ema20_hma21_shadow import run as ema
 from mes_volume_profile_shadows import run as vp
 from mes_hma21_dual_shadow import run as dual_hma
+from mes_vp_breakout_ema_shadow import run as vp_breakout_ema
 from mes_ema_paper import CT,ts
 
 
@@ -32,7 +33,7 @@ def run(root=ROOT,now=None,source=None,*,runners=None):
    raise ValueError('CURRENT_DELAYED_MES_HORIZON_REQUIRED')
  except (ValueError,KeyError,TypeError,OSError,ArithmeticError) as exc:
   return finish('MES_DATA_REQUIRED',str(exc))
- funcs=runners or {'baseline':baseline,'ha':ha,'ema20_hma21':ema,'volume_profile':vp,'hma21_dual':dual_hma}
+ funcs=runners or {'baseline':baseline,'ha':ha,'ema20_hma21':ema,'volume_profile':vp,'hma21_dual':dual_hma,'vp_breakout_ema':vp_breakout_ema}
  try:
   base=funcs['baseline'](source,day,root,now)
   report['books']['baseline']={'status':'COMPLETED','horizon':base['market_data_through'],'performance':base['performance']}
@@ -40,7 +41,7 @@ def run(root=ROOT,now=None,source=None,*,runners=None):
   report['books']['baseline']={'status':'FAILED','reason':str(exc)}
   return finish('MES_BASELINE_DATA_REQUIRED',str(exc))
  # Every shadow gets an attempt even if another shadow fails.
- for name in ['ha','ema20_hma21','volume_profile','hma21_dual']:
+ for name in ['ha','ema20_hma21','volume_profile','hma21_dual']+(['vp_breakout_ema'] if 'vp_breakout_ema' in funcs else []):
   try:
    item=funcs[name](day,root,now)
    data=item.get('strategies') or {name:item}
@@ -51,7 +52,7 @@ def run(root=ROOT,now=None,source=None,*,runners=None):
   except (ValueError,KeyError,TypeError,OSError,ArithmeticError) as exc:
    report['books'][name]={'status':'FAILED','reason':str(exc)}
  ok=all(x['status']=='COMPLETED' for x in report['books'].values())
- return finish('ALL_EIGHT_MES_BOOKS_UPDATED' if ok else 'MES_SHADOW_PARTIAL_FAILURE',
+ return finish(('ALL_NINE_MES_BOOKS_UPDATED' if 'vp_breakout_ema' in funcs else 'ALL_EIGHT_MES_BOOKS_UPDATED') if ok else 'MES_SHADOW_PARTIAL_FAILURE',
   'INDEPENDENT_OF_OPTION_REFRESH')
 
 if __name__=='__main__':

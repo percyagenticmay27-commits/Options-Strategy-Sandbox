@@ -254,7 +254,7 @@ def filters(s,prefix,losses,c):
   if (prefix[-1].close<=avg if s["direction"]=="BULLISH" else prefix[-1].close>=avg):return "OPTIONAL_TREND_FILTER"
  return None
 
-def replay(capture,day,kind,c,now,starting_equity=None):
+def replay(capture,day,kind,c,now,starting_equity=None,*,signal_fn=None):
  if kind not in KINDS:raise ValueError("UNKNOWN_PROFILE_STRATEGY")
  contract,h,rows,cal=native_rows(capture,now)
  if not cal.is_session(day) or day>now.astimezone(CT).date().isoformat():raise ValueError("INVALID_SESSION_DATE")
@@ -294,7 +294,7 @@ def replay(capture,day,kind,c,now,starting_equity=None):
     losses=losses+1 if gain<0 else 0;position=None;exited=True
   prefix.append(bar);close_at=bar.timestamp+timedelta(minutes=5)
   if position is None and not exited and not entered and start<=close_at<=end and close_at<cutoff and entries<c["max_daily_entries"] and c["enabled"] and c["enabled_strategies"].get(kind,False):
-   s=signal(kind,state,bar,today[i-1] if i else None,i,profile,c)
+   s=signal(kind,state,bar,today[i-1] if i else None,i,profile,c) if signal_fn is None else signal_fn(kind,state,bar,today[i-1] if i else None,i,profile,c,prefix=prefix)
    if s["status"]=="SIGNAL_OBSERVED":
     blocked=filters(s,prefix,losses,c)
     if blocked:s.update(status="WAIT",reason=blocked)

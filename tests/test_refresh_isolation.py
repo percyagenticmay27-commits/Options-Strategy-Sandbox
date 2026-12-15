@@ -130,3 +130,24 @@ def test_new_hma_runs_even_if_volume_profile_fails(tmp_path):
  clock,fns=setup(tmp_path);fns['volume_profile'].side_effect=ValueError('PROFILE_UNAVAILABLE')
  mes_run(tmp_path,clock,runners=fns)
  fns['hma21_dual'].assert_called_once()
+
+
+def test_ninth_no_retest_ema_book_runs_independently(tmp_path):
+ clock,fns=setup(tmp_path)
+ fns['vp_breakout_ema']=Mock(return_value=fns['ha'].return_value.copy())
+ fns['ha'].side_effect=ValueError('OTHER_SHADOW_FAILED')
+ r=mes_run(tmp_path,clock,runners=fns)
+ assert r['status']=='MES_SHADOW_PARTIAL_FAILURE'
+ fns['vp_breakout_ema'].assert_called_once()
+ assert r['books']['vp_breakout_ema']['status']=='COMPLETED'
+
+
+def test_all_nine_report_success_and_ninth_failure_is_isolated(tmp_path):
+ clock,fns=setup(tmp_path)
+ fns['vp_breakout_ema']=Mock(return_value=fns['ha'].return_value.copy())
+ assert mes_run(tmp_path,clock,runners=fns)['status']=='ALL_NINE_MES_BOOKS_UPDATED'
+ fns['vp_breakout_ema'].side_effect=ValueError('NEW_SHADOW_MISSING_DATA')
+ r=mes_run(tmp_path,clock,runners=fns)
+ assert r['status']=='MES_SHADOW_PARTIAL_FAILURE'
+ assert r['books']['baseline']['status']=='COMPLETED'
+ assert r['books']['vp_breakout_ema']['reason']=='NEW_SHADOW_MISSING_DATA'
