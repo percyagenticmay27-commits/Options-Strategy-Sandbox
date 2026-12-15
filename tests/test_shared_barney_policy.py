@@ -23,7 +23,7 @@ class SharedBarneyPolicyTests(unittest.TestCase):
    r=run_bwb(tmp,[third],t2)
    positions=r['open']+r['completed']
    self.assertEqual(len(positions),1)
-   self.assertEqual(positions[0]['shared_management_policy'],'OPTION_001_POSITION_MANAGER')
+   self.assertEqual(positions[0]['shared_management_policy'],'SANDBOX_BWB_TARGET_EXIT_V2')
    self.assertEqual(r['broker_submissions'],0)
  def test_sniper_uses_real_option_position_manager_with_held_quotes(self):
   with tempfile.TemporaryDirectory() as tmp:

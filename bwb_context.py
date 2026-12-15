@@ -10,7 +10,7 @@ from decimal import Decimal as D
 from replay import CT,ET,timestamp,number,spot_at
 from completed_bars import bar_close_reason
 
-def context_for(frame,research,now):
+def context_for(frame,research,now,*,require_forward_target=True):
     fail={'ready':False,'reason':'BWB_VERIFIED_53_BAR_CONTEXT_UNAVAILABLE'}
     charts=[x for x in (research.get('market_context') or {}).get('historicals',[]) if x.get('symbol')=='SPY' and x.get('interval')=='5minute' and x.get('bounds')=='regular']
     if len(charts)!=1:return {'ready':False,'reason':'BWB_SPY_HISTORY_REQUIRED'}
@@ -67,10 +67,19 @@ def context_for(frame,research,now):
         # Target must lie ahead. A near-session volume node is a candidate; if
         # behind spot, use completed 20-bar resistance/support instead.
         target=poc if (poc>spy_spot if direction=='UP' else poc<spy_spot) else high if direction=='UP' else low
-        if not (target>spy_spot if direction=='UP' else target<spy_spot):return {'ready':False,'reason':'BWB_NO_FORWARD_PRICE_TARGET'}
+        if require_forward_target and not (target>spy_spot if direction=='UP' else target<spy_spot):return {'ready':False,'reason':'BWB_NO_FORWARD_PRICE_TARGET'}
         ratio=index_spot/spy_spot
+        supports=[];resistances=[]
+        for i in range(2,len(today_rows)-2):
+            h,l,_,_=today_rows[i]
+            neighbors=today_rows[i-2:i]+today_rows[i+1:i+3]
+            if h>max(x[0] for x in neighbors) and h>spy_spot:resistances.append(h*ratio)
+            if l<min(x[1] for x in neighbors) and l<spy_spot:supports.append(l*ratio)
         return {'source':'VERIFIED_RTH_VWAP_EMA50_VOLUME_PROFILE','ready':True,
             'completed_bars':len(times),'current_session_bars':len(today_rows),'last_completed_bar_close_at':(times[-1]+timedelta(minutes=5)).isoformat(),
+            'support':str(max(supports)) if supports else None,
+            'resistance':str(min(resistances)) if resistances else None,
+            'level_method':'CURRENT_SESSION_CONFIRMED_2_LEFT_2_RIGHT_PIVOTS_SPY_PROJECTED',
             'direction':direction,'target':str(target*ratio),'ema50':str(ema*ratio),
             'ema50_slope':str(slope*ratio),'vwap':str(vwap*ratio),
             'relative_volume':str(relative),'relative_volume_filter_enabled':False,'target_source':'COMPLETED_5M_BAR_VOLUME_BIN_PROXY_OR_20_BAR_RANGE',

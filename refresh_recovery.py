@@ -90,11 +90,13 @@ def pending_second_quotes(root,now):
                                'first_credit':row.get('credit'),
                                'maximum_loss':row.get('max_loss'),
                                'direction':'DOWN'})
-    bwb=load(Path(root)/'state/bwb_paper_ledger.json',{})
-    for symbol,item in bwb.get('pending',{}).items():
-        if recent(item.get('at'),now):
-            queued.append({'profile':'BWB_0DTE','symbol':symbol,'at':item['at'],
-                           'leg_ids':item.get('leg_ids',[])})
+    for filename,profile in [('bwb_paper_ledger.json','BWB_0DTE'),
+                             ('bwb_reversal_credit_paper_ledger.json','BWB_REVERSAL_CREDIT_V1')]:
+        bwb=load(Path(root)/'state'/filename,{})
+        for symbol,item in bwb.get('pending',{}).items():
+            if recent(item.get('at'),now):
+                queued.append({'profile':profile,'symbol':symbol,'at':item['at'],
+                               'leg_ids':item.get('leg_ids',[])})
     return queued
 
 def recover_cycle(root,*,now,publish,validate,run):
@@ -142,7 +144,7 @@ def recover_cycle(root,*,now,publish,validate,run):
     result.update(paper_entries=output.get('paper_entries',0),
                   new_paper_events=output.get('new_paper_events',0),
                   feed_status=output.get('feed_status'))
-    pending=pending_second_quotes(root,datetime.now(timezone.utc)) if mode_at(now)=='ENTRY_AND_MANAGEMENT' else []
+    pending=pending_second_quotes(root,datetime.now(timezone.utc))
     # The connector's exact-leg handoff is an atomic durable request; no
     # broker access here and no synthetic second batch. Existing queued
     # orders remain short-lived (60 seconds) under the replay engine.

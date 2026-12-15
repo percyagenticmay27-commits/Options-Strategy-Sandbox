@@ -88,7 +88,7 @@ def test_contract_plan_omits_broken_filter_but_retains_local_tradability():
 def flat_books(root):
  for name in ['paper_ledger.json','bearish_call_shadow_ledger.json']:
   atomic(root/'state'/name,{'profiles':{'book':{'open_count':0}}})
- for name in ['bwb_paper_ledger.json','sniper_paper_ledger.json']:
+ for name in ['bwb_paper_ledger.json','sniper_paper_ledger.json','bwb_reversal_credit_paper_ledger.json']:
   atomic(root/'state'/name,{'open':[]})
 
 def test_flat_after_option_windows_does_not_raise_false_stale_alert(tmp_path):

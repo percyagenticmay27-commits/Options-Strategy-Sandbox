@@ -57,6 +57,7 @@ def candidate(frame,now):
     options=[q for q in quotes.values() if q.contract.right==right and q.contract.expiry==ct.date() and q.bid_size>=2 and q.ask_size>=1]
     ranked=[]
     for one,two,three in combinations(sorted(options,key=lambda q:q.contract.strike),3):
+        if len({q.contract.series for q in (one,two,three)})!=1:continue
         a,b,c=(q.contract.strike for q in (one,two,three))
         left=b-a;right_width=c-b
         if left<=0 or right_width<=0 or left==right_width:continue

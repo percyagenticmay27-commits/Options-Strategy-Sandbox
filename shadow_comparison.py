@@ -22,6 +22,8 @@ def build(root,option_path=None):
     shadow=load(state/'regime_shadow_ledger.json',{})
     low=load(state/'paper_ledger.json',{})
     bwb=load(state/'bwb_paper_ledger.json',{})
+    reversal=load(state/'bwb_reversal_credit_paper_ledger.json',{})
+    reversal_rows=[{'realized_pnl':p.get('realized_pnl_usd'),'closed_at':p.get('closed_at')} for p in reversal.get('completed',[])]
     option=load(option_path,{}) if option_path else {}
     options=metrics(option.get('completed',[])) if option.get('paper_only') is True else {'status':'UNAVAILABLE'}
     books={}
@@ -30,7 +32,7 @@ def build(root,option_path=None):
         books[name]={**metrics(rows),'book_type':p.get('book_type')}
     bwb_rows=[{'realized_pnl':p.get('realized_pnl_usd'),'closed_at':p.get('closed_at')} for p in bwb.get('completed',[])]
     comparison={'mode':'READ_ONLY_COMPARISON','broker_submissions':0,'books':{
-       'OPTION_001':options,'SANDBOX_BWB':metrics(bwb_rows),**{'SANDBOX_'+k.upper():v for k,v in books.items()},
+       'OPTION_001':options,'SANDBOX_BWB':metrics(bwb_rows),'SANDBOX_BWB_REVERSAL_CREDIT':metrics(reversal_rows),**{'SANDBOX_'+k.upper():v for k,v in books.items()},
        'SHADOW_FOUR_REGIMES':shadow.get('stats',{'status':'NO_OBSERVATIONS'})},
        'caveat':'Trade-sequence drawdowns differ from intratrade and equity-curve drawdowns. Shadow has no W/L until genuine independently verified paper fills.'}
     return comparison

@@ -10,6 +10,12 @@ from scheduled_cycle import input_fresh_since_request
 
 
 def option_run(root,now):
+ # Management intent is independent of a successful authenticated refresh.
+ # No quotes here means no fill, but time exits and exact-leg requests persist.
+ from bwb_cycle import run as manage_original
+ from bwb_reversal_credit import run as manage_credit
+ manage_original(root,[],now)
+ manage_credit(root,[],now)
  needed,reason=required(root,now)
  if not needed:return {'status':'IDLE_NO_OPTION_COLLECTION_REQUIRED','reason':reason,'scope':'SANDBOX_OPTIONS_ONLY'}
  root=Path(root);inbox=root/'state/incoming_robinhood_batch.json'

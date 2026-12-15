@@ -11,25 +11,30 @@ from pathlib import Path
 from forward_paper import atomic,load
 from replay import CT,quotes_at,market_open,spot_at,iso,timestamp
 from bwb import candidate,payoff,MAX_RISK,MAX_PURCHASE,FEE_ROUND_TRIP
+from bwb_exit_management import latch_exit, monetary_exit, entry_exit_fields, POLICY
 
 EXIT_TIME=time(14,25)   # CT, prior to normal cash settlement
 
 def _mark(frame,leg_ids,right,qty,now,close=False):
     quotes=quotes_at(frame,now)
     legs=[quotes.get(k) for k in leg_ids]
-    if any(v is None or v.contract.right!=right or v.bid_size<abs(D(n)) or v.ask_size<abs(D(n)) for v,n in zip(legs,qty)):return None
+    if any(v is None or v.contract.right!=right for v in legs):return None
+    if len({v.contract.series for v in legs})!=1:return None
     # Convention: + quantity means long, - means short. Longs bought at ask,
     # shorts sold at bid; opposite sides to close.
     cashflow=D('0')
     for q,n in zip(legs,qty):
         side_long=n>0
         px=q.bid if (side_long and close) or (not side_long and not close) else q.ask
+        size=q.bid_size if (side_long and close) or (not side_long and not close) else q.ask_size
+        if size<abs(D(n)):return None
         cashflow+=(D('1') if side_long else D('-1'))*px*abs(D(n))*D('100')
     return cashflow, [iso(q.at) for q in legs]
 
-def run(root,frames,now,calendar_status='CLEAR'):
+def run(root,frames,now,calendar_status='CLEAR',*,candidate_fn=candidate,
+        book_prefix='bwb',strategy='BWB_0DTE',reversal=False,management_frames=None):
     root=Path(root);state=root/'state';state.mkdir(parents=True,exist_ok=True)
-    ledger=load(state/'bwb_paper_ledger.json',{'schema_version':'1.0','strategy':'BWB_0DTE',
+    ledger=load(state/(book_prefix+'_paper_ledger.json'),{'schema_version':'1.0','strategy':strategy,
         'paper_only':True,'broker_submissions':0,'open':[],'completed':[],
         'events':[],'pending':{},'daily_evaluations':{}})
     day=now.astimezone(CT).date().isoformat()
@@ -37,12 +42,15 @@ def run(root,frames,now,calendar_status='CLEAR'):
     evaluations=[]
     # Prioritize closing a held butterfly before considering another entry.
     for pos in list(ledger['open']):
-        row=next((f for f in frames if f['symbol']==pos['symbol']),None)
+        row=next((f for f in (frames if management_frames is None else management_frames) if f['symbol']==pos['symbol']),None)
+        trigger=latch_exit(pos,row or {},now)
+        pos['shared_management_policy']=POLICY
         if not row or not market_open(row,now):
-            pos['last_reason']='FRESH_HELD_LEG_QUOTES_REQUIRED';continue
+            pos['last_reason']='EXIT_TRIGGERED_AWAITING_EXECUTABLE_QUOTES' if trigger else 'FRESH_HELD_LEG_QUOTES_REQUIRED'
+            continue
         marked=_mark(row,pos['leg_ids'],pos['right'],pos['quantity'],now,close=True)
         if not marked:
-            pos['last_reason']='FRESH_HELD_LEG_QUOTES_REQUIRED';continue
+            pos['last_reason']='EXIT_TRIGGERED_AWAITING_EXECUTABLE_QUOTES' if trigger else 'FRESH_HELD_LEG_QUOTES_REQUIRED';continue
         close_cash,quote_times=marked
         # Opening cashflow and closing cashflow are opposite signs.
         pnl=-D(pos['opening_debit_usd'])+close_cash-D('5.20')
@@ -52,31 +60,24 @@ def run(root,frames,now,calendar_status='CLEAR'):
         maximum_loss=D(pos['maximum_loss_usd'])
         max_profit=D(pos['maximum_profit_usd'])
         ct=now.astimezone(CT).time()
-        # OPTION-001 manager is authoritative for profit/stop management;
-        # Sandbox keeps its original 14:25 CT exit cutoff and BWB entry rules.
-        try:
-            from shared_barney_policy import decide_bwb
-            action=decide_bwb(pos,close_cash,now)
-            reason=('MANDATORY_TIME_EXIT' if ct>=EXIT_TIME else
-                    action.reason_code if action.action=='CLOSE' else None)
-            pos['shared_management_policy']='OPTION_001_POSITION_MANAGER'
-        except (ImportError,ValueError,KeyError,TypeError,ArithmeticError) as exc:
-            # Exit safety must remain available even if the adapter breaks.
-            reason=('MANDATORY_TIME_EXIT' if ct>=EXIT_TIME else
-                    'HALF_MAX_LOSS' if pnl<=-maximum_loss*D('.5') else
-                    'TAKE_PROFIT_50_PERCENT' if pnl>=max_profit*D('.5') else None)
-            pos['shared_management_policy']='SANDBOX_SAFE_FALLBACK_'+type(exc).__name__
+        reason=trigger['reason'] if trigger else monetary_exit(pos,close_cash)
+        if reason and not trigger:
+            pos['exit_trigger']={'reason':reason,'detected_at':iso(now),
+                                 'underlying_observation':pos.get('last_underlying_observation')}
+        pos['closing_quote_times']=quote_times
         if reason:
             pos.update(status='CLOSED',closed_at=iso(now),realized_pnl_usd=pos['unrealized_pnl_usd'],
                        exit_reason=reason,closing_cashflow_usd=str(close_cash))
             ledger['open'].remove(pos);ledger['completed'].append(pos)
             event={'action':'PAPER_SELL','position_id':pos['id'],'symbol':pos['symbol'],
                    'at':iso(now),'realized_pnl_usd':pos['realized_pnl_usd'],
+                   'underlying_observation':pos.get('last_underlying_observation'),
+                   'exit_trigger':pos.get('exit_trigger'),'closing_quote_times':quote_times,
                    'reason':reason,'paper_only':True,'broker_submissions':0}
             new_events.append(event)
-    existing_today=any(p['opened_at'].startswith(day) for p in ledger['completed']+ledger['open'])
+    existing_today=any(timestamp(p['opened_at']).astimezone(CT).date().isoformat()==day for p in ledger['completed']+ledger['open'])
     for f in frames:
-        evidence=candidate(f,now)
+        evidence=candidate_fn(f,now)
         evaluations.append(evidence)
         if (not existing_today and not ledger['open'] and evidence['status']=='CANDIDATE'
             and calendar_status=='CLEAR'):
@@ -91,10 +92,14 @@ def run(root,frames,now,calendar_status='CLEAR'):
                     _,maxloss,maxprofit=payoff(evidence['strikes'],evidence['right'],credit)
                     paid=max(D('0'),debit)+D('2.60')
                     risk=maxloss+FEE_ROUND_TRIP
-                    if (paid<=MAX_PURCHASE and 0<risk<=MAX_RISK and
+                    credit_ok=True
+                    if reversal:
+                        from bwb_reversal_credit import MIN_NET_CREDIT,MIN_CREDIT_TO_RISK
+                        credit_ok=debit<0 and -debit-FEE_ROUND_TRIP>=max(MIN_NET_CREDIT,risk*MIN_CREDIT_TO_RISK)
+                    if (credit_ok and paid<=MAX_PURCHASE and 0<risk<=MAX_RISK and
                         maxprofit-FEE_ROUND_TRIP>=max(D('20'),risk*D('.25')) and
                         debit<=D(evidence['net_debit_usd'])):
-                        pos={'id':f'BWB-PAPER-{day}-{f["symbol"]}','status':'OPEN',
+                        pos={'id':f'{strategy}-PAPER-{day}-{f["symbol"]}','status':'OPEN',
                              'symbol':f['symbol'],'opened_at':iso(now),
                              'right':evidence['right'],'direction':evidence['direction'],
                              'expiry':evidence['expiry'],'strikes':evidence['strikes'],
@@ -104,6 +109,11 @@ def run(root,frames,now,calendar_status='CLEAR'):
                              'maximum_loss_usd':str(risk.quantize(D('.01'))),
                              'maximum_profit_usd':str((maxprofit-FEE_ROUND_TRIP).quantize(D('.01'))),
                              'target':evidence['target'],'paper_only':True,'broker_submissions':0}
+                        pos.update(entry_exit_fields({**evidence,'net_debit_usd':str(debit)},f,now,reversal=reversal))
+                        if reversal:
+                            pos.update(opening_credit_usd=str(-debit),
+                              ordinary_net_expiration_profit_usd=str(-debit-FEE_ROUND_TRIP),
+                              peak_source=evidence.get('peak_source'),peak_reference=evidence.get('peak_reference'))
                         ledger['open'].append(pos);existing_today=True
                         new_events.append({'action':'PAPER_BUY','position_id':pos['id'],
                            'symbol':f['symbol'],'at':iso(now),'debit_usd':pos['opening_debit_usd'],
@@ -118,7 +128,7 @@ def run(root,frames,now,calendar_status='CLEAR'):
     # Existing prior-day candidate is ineligible; no forced paper entry.
     ledger['pending']={k:v for k,v in ledger['pending'].items() if timestamp(v['at']).astimezone(CT).date().isoformat()==day}
     if not evaluations:
-        evaluations=[{'strategy':'BWB_0DTE','status':'DATA_UNAVAILABLE',
+        evaluations=[{'strategy':strategy,'status':'DATA_UNAVAILABLE',
            'reason':'NO_CURRENT_VERIFIED_SPX_XSP_FRAME','paper_entry':False}]
     ledger['latest_evaluations']=evaluations
     ledger['daily_evaluations'][day]={'at':iso(now),'results':evaluations}
@@ -128,9 +138,16 @@ def run(root,frames,now,calendar_status='CLEAR'):
     ledger['purchase_limit_usd']='500.00'
     ledger['max_defined_risk_usd']='500.00'
     ledger['last_scan_utc']=iso(now)
-    atomic(state/'bwb_paper_ledger.json',ledger)
-    atomic(state/'bwb_daily_evaluation.json',{'at':iso(now),'date':day,
-       'strategy':'BWB_0DTE','results':evaluations,
+    atomic(state/(book_prefix+'_exit_quote_request.json'),{
+        'at':iso(now),'strategy':strategy,'paper_only':True,'broker_submissions':0,
+        'status':'HELD_LEG_QUOTES_REQUIRED' if ledger['open'] else 'FLAT',
+        'positions':[{'id':p['id'],'symbol':p['symbol'],'leg_ids':p['leg_ids'],
+                      'quantity':p['quantity'],'exit_trigger':p.get('exit_trigger')}
+                     for p in ledger['open']],
+        'max_option_quote_age_seconds':60,'max_underlying_observation_age_seconds':660})
+    atomic(state/(book_prefix+'_paper_ledger.json'),ledger)
+    atomic(state/(book_prefix+'_daily_evaluation.json'),{'at':iso(now),'date':day,
+       'strategy':strategy,'results':evaluations,
        'open_positions':len(ledger['open']), 'completed_positions':len(ledger['completed']),
        'new_paper_events':new_events,'paper_only':True,'broker_submissions':0})
     return ledger

@@ -15,6 +15,7 @@ from pathlib import Path
 from event_calendar import clearance,refresh
 from forward_paper import forward_cycle,atomic,load
 from bwb_cycle import run as bwb_run
+from bwb_reversal_credit import run as bwb_reversal_run
 from bwb_context import context_for
 from regime_shadow import observe as observe_regime_shadow
 from shadow_comparison import publish as publish_shadow_comparison
@@ -82,6 +83,46 @@ def choose_snapshot(payloads,now):
             valid.append((at,s))
         except (KeyError,TypeError,AttributeError,ValueError):continue
     return max(valid,key=lambda x:x[0])[1] if valid else None
+
+def bwb_management_contract_current(row,now):
+    """Held exits need executable prices/product evidence, not entry Greeks."""
+    try:
+        q=row['quote']
+        return (row['metadata_provenance']['source']=='CBOE_PRODUCT_SPECIFICATION' and
+            row['exercise_style'].lower()=='european' and row['settle_on_open'] is False and
+            Decimal(str(row['trade_value_multiplier']))==100 and row['instrument_id']==row['id'] and
+            row['state']=='active' and row['tradability']=='tradable' and q['instrument_id']==row['id'] and
+            recent(q['updated_at'],now) and
+            all(Decimal(str(q[k])).is_finite() for k in ('bid_price','ask_price','bid_size','ask_size')) and
+            Decimal(str(q['ask_price']))>=Decimal(str(q['bid_price']))>=0 and
+            Decimal(str(q['ask_price']))>0 and
+            min(Decimal(str(q['bid_size'])),Decimal(str(q['ask_size'])))>=0)
+    except (KeyError,TypeError,ValueError,ArithmeticError):
+        return False
+
+def bwb_management_frames(snapshot,session,now):
+    """Management bypasses ENTRY calendar/technicals, never quote/contract validation.
+    A newly acquired envelope may carry an explicitly timestamped delayed index
+    observation. Option liquidation quotes retain the existing 60-second policy.
+    """
+    if not snapshot:return []
+    clean=deepcopy(snapshot)
+    for records in clean.get('symbols',{}).values():
+        if isinstance(records,dict):
+            records['contracts']=[x for x in records.get('contracts',[])
+                                  if isinstance(x,dict) and bwb_management_contract_current(x,now)]
+    rows,status=frames_from_snapshot(clean,session,now)
+    if status!='FRESH':return []
+    from bwb_exit_management import underlying_observation
+    indexes=(clean.get('market_context') or {}).get('index_quotes',[])
+    for row in rows:
+        matches=[q for q in indexes if q.get('symbol')==row['symbol'] and q.get('instrument_id')]
+        if len(matches)==1:
+            q=matches[0]
+            evidence={'spot':q.get('value'),'spot_at':q.get('venue_timestamp')}
+            if underlying_observation(evidence,now):
+                row.update(evidence,spot_source='ROBINHOOD_INDEX_QUOTE_TIMESTAMPED')
+    return rows
 
 def execute_scan(root,now,snapshots,session,calendar,bwb_snapshots=None):
     root=Path(root)
@@ -247,7 +288,16 @@ def execute_scan(root,now,snapshots,session,calendar,bwb_snapshots=None):
     else:
         bwb_frames=[]
     bwb_frames=[{**f,'bwb_context':context_for(f,bwb_chosen or {},now)} for f in bwb_frames]
-    bwb=bwb_run(root,bwb_frames,now)
+    management=bwb_management_frames(bwb_chosen,session,now)
+    bwb=bwb_run(root,bwb_frames,now,management_frames=management)
+    reversal_frames=[{**f,'bwb_context':context_for(f,bwb_chosen or {},now,require_forward_target=False)}
+                     for f in bwb_frames]
+    reversal=bwb_reversal_run(root,reversal_frames,now,management_frames=management)
+    report['bwb_reversal_credit']={'strategy':'BWB_REVERSAL_CREDIT_V1',
+        'source_report':'state/bwb_reversal_credit_daily_evaluation.json',
+        'evaluations':reversal['latest_evaluations'],
+        'open_positions':len(reversal['open']),'completed_positions':len(reversal['completed']),
+        'new_paper_events':len(reversal['new_events']),'paper_only':True,'broker_submissions':0}
     bwb_coverage={f['symbol']:{'context_ready':f['bwb_context'].get('ready',False),
         'context_reason':f['bwb_context'].get('reason'),
         'fresh_option_quotes':len(quotes_at(f,now)),
