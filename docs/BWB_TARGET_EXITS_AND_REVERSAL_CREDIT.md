@@ -96,3 +96,18 @@ realized profit $134.80 after $270 debit and $5.20 round-trip modeled costs.
 No earlier target-touch fill was reconstructed. The new credit book initialized
 flat, with zero trades. All nine MES journals were verified unchanged during
 management-only deployment verification.
+
+## Entry stability and ongoing comparison
+User confirmed keeping both BWB entry methods steady while the new exits are
+evaluated. No entry thresholds, strike-selection rules or risk settings changed
+for this tracking update. Report each book independently in state/shadow_comparison.json.
+Track average win/loss, largest win/loss, average net trade, profit factor, losing
+streak, closed-trade drawdown, and average/largest loss divided by average win.
+Do not report infinite profit factor or a zero average loss when no losses exist.
+Separate LEGACY_EXIT_POLICY, V2_ADOPTED_WHILE_OPEN and V2_FROM_ENTRY cohorts.
+The December 15 trade adopted V2 while already open; it is not a full-lifecycle
+V2 test. No retrospective trades, combined bankroll or automatic retuning.
+
+Reviewed entry source hashes at this checkpoint:
+* bwb.py: 47cad03e3a11f5fcbe3187a4b564fe1e482de725806a7a2b8a1afa7a9d50f800
+* bwb_reversal_credit.py: c783def61384266fcb57eb6268de4f88dbdad677d36feedae52bd38ab7075210
