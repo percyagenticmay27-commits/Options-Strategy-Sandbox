@@ -1,0 +1,49 @@
+{
+  "root": "MES",
+  "exchange": "CME",
+  "underlying_contract_id": 362673777,
+  "source": "AUTHENTICATED_IBKR_FUTURES_LADDER",
+  "verified_at": "2026-12-16",
+  "contracts": [
+    {
+      "contract_id_ex": "815824257@CME",
+      "contract_id": 815824257,
+      "exchange": "CME",
+      "symbol": "MESZ6",
+      "last_trading_date": "20261218",
+      "contract_month": "202612"
+    },
+    {
+      "contract_id_ex": "840227391@CME",
+      "contract_id": 840227391,
+      "exchange": "CME",
+      "symbol": "MESH7",
+      "last_trading_date": "20270319",
+      "contract_month": "202703"
+    },
+    {
+      "contract_id_ex": "866514776@CME",
+      "contract_id": 866514776,
+      "exchange": "CME",
+      "symbol": "MESM7",
+      "last_trading_date": "20270617",
+      "contract_month": "202706"
+    },
+    {
+      "contract_id_ex": "893091670@CME",
+      "contract_id": 893091670,
+      "exchange": "CME",
+      "symbol": "MESU7",
+      "last_trading_date": "20270917",
+      "contract_month": "202709"
+    },
+    {
+      "contract_id_ex": "925800438@CME",
+      "contract_id": 925800438,
+      "exchange": "CME",
+      "symbol": "MESZ7",
+      "last_trading_date": "20271217",
+      "contract_month": "202712"
+    }
+  ]
+}

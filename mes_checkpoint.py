@@ -11,6 +11,7 @@ from mes_hma21_dual_shadow import run as dual_hma
 from mes_vp_breakout_ema_shadow import run as vp_breakout_ema
 from mes_ema_paper import CT,ts
 from mes_contract_policy import validate_selected
+from mes_contract_roll import select as select_contract
 
 
 def run(root=ROOT,now=None,source=None,*,runners=None):
@@ -23,6 +24,7 @@ def run(root=ROOT,now=None,source=None,*,runners=None):
   report.update(status=status,reason=reason)
   atomic(root/'state/mes_checkpoint_latest.json',report);return report
  try:
+  select_contract(root,now)
   capture=load(source,{})
   archived=ts(capture['archived_at'])
   if not -5<=(now-archived).total_seconds()<=300:raise ValueError('NEW_AUTHENTICATED_MES_CAPTURE_REQUIRED')
