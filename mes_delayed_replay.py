@@ -11,6 +11,7 @@ import exchange_calendars as xc
 from ema_or_vwap_signal import Bar, ema_250_450
 from mes_ema_paper import CT, ts, number, trail_floor, DEFAULTS
 from forward_paper import atomic, load
+from mes_contract_policy import validate_selected,scope_for
 
 ROOT=Path(__file__).resolve().parent
 MODE='DELAYED_BAR_REPLAY_ESTIMATE'
@@ -136,6 +137,7 @@ def run(source,day,root=ROOT,now=None):
  root=Path(root);state=root/'state';state.mkdir(parents=True,exist_ok=True)
  capture=json.loads(Path(source).read_text())
  now=now or datetime.now(timezone.utc)
+ validate_selected(root,capture['contract'],day)
  native_rows(capture,now)  # Validate BEFORE merging; never hide malformed arrays.
  h=capture['history']
  indices=[i for i,t in enumerate(h['time']) if ts(t)+timedelta(minutes=5)<=now-timedelta(seconds=h['delayed'])]
@@ -193,6 +195,9 @@ def run(source,day,root=ROOT,now=None):
    provider_symbol=provider_symbol,accepted_symbol=capture['contract']['symbol'],
    alias_accepted=provider_symbol!=capture['contract']['symbol'])
   result['history_update']=history_update
+  result['contract_month']=capture['contract']['contract_month']
+  result['contract_symbol']=capture['contract']['symbol']
+  result['evaluation_scope']=scope_for(root,capture['contract']['contract_id'],day,'FORWARD_SESSION')
   result['input_sha256']=hashlib.sha256(json.dumps(dict(contract=capture['contract'],history=capture['history']),sort_keys=True).encode()).hexdigest()
   path=state/'mes_delayed_replay_journal.json'
   journal=load(path,dict(mode=MODE,paper_only=True,broker_submissions=0,sessions={}))

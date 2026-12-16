@@ -1,0 +1,30 @@
+{
+  "policy": "CME_QUARTERLY_LEAD_MONTH",
+  "root": "MES",
+  "exchange": "CME",
+  "effective_session": "2026-12-16",
+  "initialization_through_session": "2026-12-16",
+  "forward_march_sessions_from": "2026-12-17",
+  "active_contract": {
+    "contract_id": 840227391,
+    "contract_id_ex": "840227391@CME",
+    "exchange": "CME",
+    "contract_month": "202703",
+    "last_trading_date": "20270319",
+    "symbol": "MESH7"
+  },
+  "previous_contract": {
+    "contract_id": 815824257,
+    "contract_month": "202612",
+    "last_trading_date": "20261218",
+    "symbol": "MESZ6"
+  },
+  "roll_date": "2026-12-14",
+  "next_roll_review": "2027-03-15",
+  "source": "AUTHENTICATED_IBKR_FUTURES_LADDER_AND_CME_ROLL_CALENDAR",
+  "roll_calendar_url": "https://www.cmegroup.com/trading/equity-index/rolldates.html",
+  "history_policy": "NATIVE_DATED_CONTRACT_HISTORY_ONLY_NO_PRICE_OFFSETS",
+  "paper_only": true,
+  "broker_submissions": 0,
+  "order_submission_enabled": false
+}

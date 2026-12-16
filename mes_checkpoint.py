@@ -10,6 +10,7 @@ from mes_volume_profile_shadows import run as vp
 from mes_hma21_dual_shadow import run as dual_hma
 from mes_vp_breakout_ema_shadow import run as vp_breakout_ema
 from mes_ema_paper import CT,ts
+from mes_contract_policy import validate_selected
 
 
 def run(root=ROOT,now=None,source=None,*,runners=None):
@@ -25,6 +26,7 @@ def run(root=ROOT,now=None,source=None,*,runners=None):
   capture=load(source,{})
   archived=ts(capture['archived_at'])
   if not -5<=(now-archived).total_seconds()<=300:raise ValueError('NEW_AUTHENTICATED_MES_CAPTURE_REQUIRED')
+  validate_selected(root,capture['contract'],day)
   _,history,rows,cal=native_rows(capture,now)
   if not cal.is_session(day):return finish('MARKET_CLOSED','NO_CASH_SESSION')
   close=cal.session_close(day).to_pydatetime()
@@ -36,6 +38,8 @@ def run(root=ROOT,now=None,source=None,*,runners=None):
  funcs=runners or {'baseline':baseline,'ha':ha,'ema20_hma21':ema,'volume_profile':vp,'hma21_dual':dual_hma,'vp_breakout_ema':vp_breakout_ema}
  try:
   base=funcs['baseline'](source,day,root,now)
+  report['contract_id']=capture['contract']['contract_id'];report['contract_month']=capture['contract']['contract_month']
+  report['evaluation_scope']=base.get('evaluation_scope','FORWARD_SESSION')
   report['books']['baseline']={'status':'COMPLETED','horizon':base['market_data_through'],'performance':base['performance']}
  except (ValueError,KeyError,TypeError,OSError,ArithmeticError) as exc:
   report['books']['baseline']={'status':'FAILED','reason':str(exc)}

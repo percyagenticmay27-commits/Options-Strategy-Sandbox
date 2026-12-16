@@ -1,5 +1,6 @@
 """Separate HA ENTRY confirmation shadow; exits/fills use real MES bars."""
 from __future__ import annotations
+from mes_contract_policy import prefer_active_baseline,scope_for
 import argparse
 import fcntl
 import hashlib
@@ -83,6 +84,7 @@ def run(day,root=ROOT,now=None):
   journal=load(state/'mes_delayed_replay_journal.json',{})
   candidates=[r for r in journal.get('sessions',{}).values()
               if r.get('signal_rule_version')==BASE_VERSION and r.get('session_date')==day]
+  candidates=prefer_active_baseline(candidates,state,day)
   if len(candidates)!=1:raise ValueError('ONE_MATCHED_BASELINE_SESSION_REQUIRED')
   baseline=candidates[0];cid=str(baseline['contract_id'])
   if not cid.isdigit():raise ValueError('MES_CONTRACT_ID_INVALID')
@@ -95,10 +97,11 @@ def run(day,root=ROOT,now=None):
   result.update(strategy_id=RULE_VERSION,signal_rule_version=RULE_VERSION,baseline_rule_version=BASE_VERSION,
    input_sha256=digest,baseline_input_sha256=baseline['input_sha256'],
    entry_model='TWO_COMPLETED_HA_CANDLES_THEN_REAL_NEXT_OPEN',
-   evaluation_scope='FORWARD_SESSION' if day>activation['forward_sessions_after'] else 'RETROSPECTIVE_INITIALIZATION',
+   evaluation_scope=scope_for(root,cid,day,('FORWARD_SESSION' if day>activation['forward_sessions_after'] else 'RETROSPECTIVE_INITIALIZATION')),
    exits='IDENTICAL_TO_BASELINE_REAL_BAR_MANAGE',paper_only=True,broker_submissions=0)
   path=state/'mes_ha_entry_shadow_journal.json'
   book=load(path,dict(strategy_id=RULE_VERSION,paper_only=True,broker_submissions=0,sessions={}))
+  result.update(contract_month=capture['contract']['contract_month'],contract_symbol=capture['contract']['symbol'])
   key=cid+':'+day;old=book['sessions'].get(key)
   result['revision']=old.get('revision',1)+(old['input_sha256']!=digest) if old else 1
   book['sessions'][key]=result

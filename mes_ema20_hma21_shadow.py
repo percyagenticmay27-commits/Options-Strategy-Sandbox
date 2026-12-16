@@ -4,6 +4,7 @@ Native completed ETH candles only; fills and risk use native five-minute bars.
 No EMA250/450, VWAP, synthetic candles, live quotes, or broker order path.
 """
 from __future__ import annotations
+from mes_contract_policy import prefer_active_baseline,scope_for
 import argparse
 import fcntl
 import hashlib
@@ -238,6 +239,7 @@ def run(day,root=ROOT,now=None):
    atomic(activation_path,activation)
   baseline=load(state/"mes_delayed_replay_journal.json",{})
   candidates=[r for r in baseline.get("sessions",{}).values() if r.get("signal_rule_version")==BASE_VERSION and r.get("session_date")==day]
+  candidates=prefer_active_baseline(candidates,state,day)
   if len(candidates)!=1:raise ValueError("ONE_MATCHED_BASELINE_SESSION_REQUIRED")
   base=candidates[0];cid=str(base["contract_id"])
   if not cid.isdigit():raise ValueError("INVALID_MES_CONTRACT_ID")
@@ -248,9 +250,10 @@ def run(day,root=ROOT,now=None):
   result=replay(capture,day,now)
   if result["market_data_through"]!=base["market_data_through"]:raise ValueError("MATCHED_BASELINE_HORIZON_REQUIRED")
   result.update(input_sha256=digest,baseline_rule_version=BASE_VERSION,
-    evaluation_scope="FORWARD_SESSION" if day>activation["forward_sessions_after"] else "RETROSPECTIVE_INITIALIZATION")
+    evaluation_scope=scope_for(root,cid,day,("FORWARD_SESSION" if day>activation["forward_sessions_after"] else "RETROSPECTIVE_INITIALIZATION")))
   path=state/(PREFIX+"_journal.json")
   journal=load(path,dict(strategy_id=RULE_VERSION,paper_only=True,broker_submissions=0,sessions={}))
+  result.update(contract_month=capture['contract']['contract_month'],contract_symbol=capture['contract']['symbol'])
   key=cid+":"+day;old=journal["sessions"].get(key)
   result["revision"]=old.get("revision",1)+(old["input_sha256"]!=digest) if old else 1
   journal["sessions"][key]=result

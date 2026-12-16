@@ -146,6 +146,8 @@ def evaluate(book,doc,config,now,*,allow_entries=True):
  if out['events']:out.update(status='CLOSED',reason=out['events'][-1]['reason']);return out
  if not allow_entries:out.update(status='MANAGEMENT_ONLY',reason='ENTRY_NOT_REQUESTED');return out
  try:
+  if config.get('entry_contract_id') is not None and str(c['contract_id'])!=str(config['entry_contract_id']):
+   raise ValueError('MES_SELECTED_ENTRY_CONTRACT_REQUIRED')
   opened,closed=session(doc,now)
   local=now.astimezone(CT)
   start=datetime.combine(local.date(),time.fromisoformat(config['entry_start_ct']),CT)
@@ -177,6 +179,9 @@ def evaluate(book,doc,config,now,*,allow_entries=True):
 def cycle(root=ROOT,now=None,allow_entries=True):
  root=Path(root);now=now or datetime.now(timezone.utc);state=root/'state';state.mkdir(exist_ok=True,parents=True)
  config=load(root/'mes_ema_config.json',DEFAULTS)
+ selected=load(root/'mes_contract_selection.json',{})
+ if selected.get('active_contract'):
+  config=dict(config,entry_contract_id=selected['active_contract']['contract_id'])
  with (state/'mes_ema.lock').open('a+') as lock:
   fcntl.flock(lock,fcntl.LOCK_EX)
   book=load(state/'mes_ema_paper_ledger.json',new_book(config))
@@ -187,7 +192,7 @@ def cycle(root=ROOT,now=None,allow_entries=True):
   book['performance']=performance(book);book['updated_at']=now.isoformat();report['performance']=book['performance']
   atomic(state/'mes_ema_paper_ledger.json',book);atomic(state/'mes_ema_latest.json',report)
   atomic(state/'mes_ema_refresh_request.json',dict(status='PENDING_MES_DATA' if report['status']=='DATA_UNAVAILABLE' else 'NO_REQUEST',
-    at=now.isoformat(),reason=report['reason'],required='DATED_MES_CONTRACT_NATIVE_5MIN_HISTORY_AND_FRESH_BID_ASK',paper_only=True,broker_submissions=0))
+    at=now.isoformat(),reason=report['reason'],required='DATED_MES_CONTRACT_NATIVE_5MIN_HISTORY_AND_FRESH_BID_ASK',selected_contract=selected.get('active_contract'),paper_only=True,broker_submissions=0))
  return report
 
 if __name__=='__main__':

@@ -3,6 +3,7 @@
 Paper-only delayed native-bar replay. Reuses existing VP risk and profile code.
 """
 from __future__ import annotations
+from mes_contract_policy import prefer_active_baseline,scope_for
 import argparse,fcntl,hashlib,json
 from datetime import datetime,timedelta,timezone
 from decimal import Decimal as D
@@ -63,6 +64,7 @@ def run(day,root=ROOT,now=None):
   fcntl.flock(lock,fcntl.LOCK_EX)
   base=load(state/'mes_delayed_replay_journal.json',{})
   found=[r for r in base.get('sessions',{}).values() if r.get('signal_rule_version')==BASE_VERSION and r.get('session_date')==day]
+  found=prefer_active_baseline(found,state,day)
   if len(found)!=1:raise ValueError('ONE_MATCHED_BASELINE_SESSION_REQUIRED')
   baseline=found[0];cid=str(baseline['contract_id'])
   if not cid.isdigit():raise ValueError('INVALID_CONTRACT_ID')
@@ -82,7 +84,8 @@ def run(day,root=ROOT,now=None):
   result=replay(capture,day,c,now,starting)
   if result['market_data_through']!=baseline['market_data_through']:raise ValueError('MATCHED_BASELINE_HORIZON_REQUIRED')
   result.update(input_sha256=digest,config_sha256=config_hash,
-   evaluation_scope='FORWARD_SESSION' if day>activation['forward_sessions_after'] else 'RETROSPECTIVE_INITIALIZATION')
+   evaluation_scope=scope_for(root,cid,day,('FORWARD_SESSION' if day>activation['forward_sessions_after'] else 'RETROSPECTIVE_INITIALIZATION')))
+  result.update(contract_month=capture['contract']['contract_month'],contract_symbol=capture['contract']['symbol'])
   key=cid+':'+day+':'+config_hash[:12];old=journal['sessions'].get(key)
   result['revision']=old.get('revision',1)+(old['input_sha256']!=digest) if old else 1
   journal['sessions'][key]=result
