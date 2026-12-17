@@ -22,6 +22,16 @@ SETTINGS=dict(fast_hma_length=21,hour_hma_length=21,entry_timeframe_minutes=15,
  session='NY_CASH_ONLY',entry_cutoff_ct='13:00',indicator_history='NATIVE_ETH_COMPLETED',hour_alignment='UTC_TOP_OF_HOUR')
 
 
+TRIGGER100_EFFECTIVE_SESSION='2026-12-18'
+TRIGGER100_RULE_VERSION='MES_HMA21_15M_HMA21_1H_TWO_CLOSES_TRIGGER100_TRAIL35_V2_20261218'
+
+def version_for(day):
+    return TRIGGER100_RULE_VERSION if day>=TRIGGER100_EFFECTIVE_SESSION else RULE_VERSION
+
+def settings_for(day):
+    return dict(SETTINGS,trailing_trigger_usd='100') if day>=TRIGGER100_EFFECTIVE_SESSION else dict(SETTINGS)
+
+
 def indicator_snapshot(rows,now):
     """Never consume an unfinished 15m/hour candle, including the hourly step."""
     out=dict(status='DATA_UNAVAILABLE',reason='COMPLETED_HMA_WARMUP_REQUIRED',at=now.isoformat())
@@ -113,9 +123,9 @@ def manage_risk(p,bar,session_close):
     pnl=(bar.close-entry)*sign*5
     floor=number(p['stop_pnl_usd'])
     p.update(peak_favorable_pnl_usd=str(peak),last_mark=str(bar.close),estimated_open_gross_pnl_usd=str(pnl))
-    if peak>=50:
+    if peak>=number(p.get('trailing_trigger_usd','50')):
         p['trailing_active']=True
-        floor=max(floor,peak-D(35));p['stop_pnl_usd']=str(floor)
+        floor=max(floor,peak-number(p.get('trailing_distance_usd','35')));p['stop_pnl_usd']=str(floor)
         adverse=(bar.low-entry)*5 if up else (entry-bar.high)*5
         if adverse<=floor and pnl>floor:
             p['same_bar_trail_path_uncertain_count']=p.get('same_bar_trail_path_uncertain_count',0)+1
@@ -131,6 +141,7 @@ def entry_cutoff(opened,session_close):
 
 
 def replay(capture,day,now):
+    settings=settings_for(day);version=version_for(day)
     contract,history,rows,cal=native_rows(capture,now)
     if day>now.astimezone(CT).date().isoformat():raise ValueError('FUTURE_REPLAY_DATE')
     if contract['last_trading_date']<=day.replace('-',''):raise ValueError('CONTRACT_EXPIRED')
@@ -148,12 +159,15 @@ def replay(capture,day,now):
             f=number(pending['evidence']['fast']);up=pending['direction']=='BULLISH'
             valid=bar.open>f if up else bar.open<f
             if bar.timestamp==datetime.fromisoformat(pending['at']) and bar.timestamp<=entry_end and entries<2 and valid:
-                position=dict(strategy_id=RULE_VERSION,status='OPEN_ESTIMATE',quantity=1,
+                position=dict(strategy_id=version,status='OPEN_ESTIMATE',quantity=1,
                     contract_id=str(contract['contract_id']),contract_month=contract['contract_month'],
                     direction=pending['direction'],entry_reason=pending['reason'],entry_trigger=pending['trigger'],
                     entry_price=str(bar.open),opened_market_at=bar.timestamp.isoformat(),signal_market_at=pending['at'],
                     signal_evidence=pending['evidence'],stop_pnl_usd='-100',peak_favorable_pnl_usd='0',
                     trailing_active=False,opposing_candle_count=0)
+                if day>=TRIGGER100_EFFECTIVE_SESSION:
+                    position.update(trailing_trigger_usd=settings['trailing_trigger_usd'],
+                                    trailing_distance_usd=settings['trailing_distance_usd'])
                 entries+=1;entered=True
             else:decisions.append(dict(at=bar.timestamp.isoformat(),status='WAIT',reason='NEXT_REAL_OPEN_INVALIDATES_ENTRY'))
         pending=None;exited=False
@@ -170,8 +184,8 @@ def replay(capture,day,now):
                 signal=entry_step(state,snapshot);decisions.append(dict(market_at=end.isoformat(),**signal))
                 if signal['status']=='SIGNAL_OBSERVED':pending=signal
     gains=[number(p['estimated_gross_pnl_usd']) for p in completed]
-    return dict(strategy_id=RULE_VERSION,signal_rule_version=RULE_VERSION,mode='DELAYED_BAR_REPLAY_ESTIMATE',
-        settings=SETTINGS,settings_sha256=hashlib.sha256(json.dumps(SETTINGS,sort_keys=True).encode()).hexdigest(),
+    return dict(strategy_id=version,signal_rule_version=version,mode='DELAYED_BAR_REPLAY_ESTIMATE',
+        settings=settings,settings_sha256=hashlib.sha256(json.dumps(settings,sort_keys=True).encode()).hexdigest(),
         paper_only=True,broker_submissions=0,order_submission_enabled=False,session_date=day,
         contract_id=contract['contract_id'],processed_at=now.isoformat(),provider_delay_seconds=history['delayed'],
         market_data_through=(today[-1].timestamp+timedelta(minutes=5)).isoformat(),
@@ -194,11 +208,14 @@ def run(day,root=ROOT,now=None):
  if len(day)!=10 or datetime.fromisoformat(day).date().isoformat()!=day:raise ValueError("INVALID_SESSION_DATE")
  with (state/(PREFIX+".lock")).open("a+") as lock:
   fcntl.flock(lock,fcntl.LOCK_EX)
-  activation_path=state/(PREFIX+"_activation.json")
+  version=version_for(day)
+  activation_path=state/(PREFIX+("_activation_trigger100.json" if day>=TRIGGER100_EFFECTIVE_SESSION else "_activation.json"))
   activation=load(activation_path,None)
   if activation is None:
    activation=dict(strategy_id=RULE_VERSION,activated_at=now.isoformat(),
     forward_sessions_after=now.astimezone(CT).date().isoformat(),paper_only=True,broker_submissions=0)
+   if day>=TRIGGER100_EFFECTIVE_SESSION:
+    activation.update(strategy_id=version,forward_sessions_after='2026-12-17')
    atomic(activation_path,activation)
   baseline=load(state/"mes_delayed_replay_journal.json",{})
   candidates=[r for r in baseline.get("sessions",{}).values() if r.get("signal_rule_version")==BASE_VERSION and r.get("session_date")==day]
@@ -217,10 +234,12 @@ def run(day,root=ROOT,now=None):
   path=state/(PREFIX+"_journal.json")
   journal=load(path,dict(strategy_id=RULE_VERSION,paper_only=True,broker_submissions=0,sessions={}))
   result.update(contract_month=capture['contract']['contract_month'],contract_symbol=capture['contract']['symbol'])
-  key=cid+":"+day;old=journal["sessions"].get(key)
+  key=cid+":"+day
+  if day>=TRIGGER100_EFFECTIVE_SESSION:key+=":"+result["settings_sha256"][:12]
+  old=journal["sessions"].get(key)
   result["revision"]=old.get("revision",1)+(old["input_sha256"]!=digest) if old else 1
   journal["sessions"][key]=result
-  forward=[r for r in journal['sessions'].values() if r.get('evaluation_scope')=='FORWARD_SESSION']
+  forward=[r for r in journal['sessions'].values() if r.get('evaluation_scope')=='FORWARD_SESSION' and r.get('signal_rule_version')==version]
   gains=[number(p['estimated_gross_pnl_usd']) for r in sorted(forward,key=lambda r:r['session_date']) for p in r['completed']]
   running=peak=drawdown=D(0)
   for gain in gains:
