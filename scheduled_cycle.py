@@ -92,6 +92,8 @@ def ensure_refresh_request(state:Path,now:datetime,reason:str)->dict:
 
 def coordinate(root:Path,now:datetime,*,run_recovery,run_scan):
     root=Path(root);state=root/'state';state.mkdir(parents=True,exist_ok=True)
+    from bwb_second_quote_handoff import audit
+    audit(root,now)
     request=load(state/'refresh_request.json',{})
     prior=load(state/'latest.json',{})
     pending=(request.get('status')=='PENDING_CONNECTOR_REFRESH' or

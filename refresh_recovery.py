@@ -96,7 +96,9 @@ def pending_second_quotes(root,now):
         for symbol,item in bwb.get('pending',{}).items():
             if recent(item.get('at'),now):
                 queued.append({'profile':profile,'symbol':symbol,'at':item['at'],
-                               'leg_ids':item.get('leg_ids',[])})
+                               'leg_ids':item.get('leg_ids',[]),
+                               'first_quote_at_by_id':dict(zip(item.get('leg_ids',[]),item.get('quotes_at',[]))),
+                               'first_debit_usd':item.get('net_debit_usd')})
     return queued
 
 def recover_cycle(root,*,now,publish,validate,run):
@@ -150,6 +152,9 @@ def recover_cycle(root,*,now,publish,validate,run):
     # orders remain short-lived (60 seconds) under the replay engine.
     handoff=state/'second_quote_request.json'
     valid_pending=[p for p in pending if p.get('leg_ids') and p.get('at')]
+    from bwb_second_quote_handoff import deadlines
+    for candidate in valid_pending:
+        candidate['deadline_at_utc']=iso(deadlines(candidate))
     if valid_pending:
         atomic(handoff,{
             'status':'REQUEST_NEW_AUTHENTICATED_ROBINHOOD_QUOTES_NOW',
@@ -164,11 +169,16 @@ def recover_cycle(root,*,now,publish,validate,run):
             'paper_only':True,'broker_submissions':0})
     else:
         handoff.unlink(missing_ok=True)
+    result['collection_complete']=not bool(pending)
+    result['collector_must_continue']=bool(pending)
+    result['collection_status']='AWAITING_SECOND_QUOTES' if pending else 'COMPLETE'
     result['exact_leg_second_quote_request']=str(handoff.relative_to(root)) if valid_pending else None
     result['second_quote_required']=bool(pending)
     result['second_quote_candidates']=pending
     result['next_action']='COLLECT_GENUINELY_NEW_OPTION_LEG_QUOTES_WITHIN_60_SECONDS' if pending else 'NO_SECOND_BATCH_REQUIRED'
-    return finish('RESUMED','FRESH_DATA_RETRY_COMPLETED')
+    from bwb_second_quote_handoff import audit
+    audit(root,datetime.now(timezone.utc))
+    return finish('RESUMED','FIRST_BATCH_ACCEPTED_SECOND_QUOTES_REQUIRED' if pending else 'FRESH_DATA_RETRY_COMPLETED')
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -231,6 +241,7 @@ def main():
             'consumed_at_utc':iso(datetime.now(timezone.utc)),
             'paper_only':True,'broker_submissions':0})
     print(json.dumps(result,sort_keys=True))
+    if result.get('second_quote_required'):return 75  # Collector must continue in this same invocation.
     return 0 if result['status']=='RESUMED' else 66
 
 if __name__=='__main__':raise SystemExit(main())
