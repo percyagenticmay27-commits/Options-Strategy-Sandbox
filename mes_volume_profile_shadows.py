@@ -12,6 +12,7 @@ from pathlib import Path
 from mes_delayed_replay import ROOT,RULE_VERSION as BASE_VERSION,native_rows,LIMITATIONS
 from mes_ema_paper import CT,number,ts
 from forward_paper import atomic,load
+import mes_vp_hourly_continuation as hourly
 
 VERSION="MES_VP_APPROX_THREE_SHADOWS_V1_20261204"
 ORIGINAL_KINDS=("ping_pong","breakout_test","break_in_test")
@@ -59,6 +60,9 @@ def strategy_config(raw,kind,day):
  if kind=="ping_pong_open":
   c["entry_start_ct"]="08:30"
   c["enabled_strategies"]={**c["enabled_strategies"],"ping_pong_open":bool(opening_enabled)}
+ hourly_settings={k:c.pop(k) for k in hourly.KEYS if k in c}
+ if kind=="breakout_test" and day!="9999-12-31" and hourly_settings.get("hourly_continuation_enabled",False) and day>=hourly_settings["hourly_continuation_effective_session"]:
+  hourly.validate(hourly_settings);c.update(hourly_settings)
  settings={k:c.pop(k) for k in NEAR_RETEST_KEYS if k in c}
  if kind=="breakout_test" and settings.get("breakout_near_retest_enabled",False) and day>=settings.get("breakout_near_retest_effective_session","9999-12-31"):
   for key in ["breakout_max_entry_distance_points","breakout_retest_proximity_points"]:
@@ -70,6 +74,7 @@ def strategy_config(raw,kind,day):
  return c
 
 def breakout_entry_rejection(s,bar,c):
+ if s.get("entry_model")=="HOURLY_CONTINUATION":return hourly.entry_rejection(s,bar,c)
  if s["entry_path"]!="breakout_test" or not c.get("breakout_near_retest_enabled",False):return None
  up=s["direction"]=="BULLISH"
  edge=number(s["profile_vah"] if up else s["profile_val"])
@@ -230,7 +235,9 @@ def manage(p,bar,cutoff,c):
   if p["entry_path"]=="breakout_test":
    invalid=both(lambda x:x<=vh) if sign==1 else both(lambda x:x>=vl)
   else:invalid=both(lambda x:x<=vl) if sign==1 else both(lambda x:x>=vh)
+  hourly_rejection=hourly.rejection_exit(p,bar)
   if invalid:reason="FULL_BODY_PROFILE_INVALIDATION";fill=bar.close
+  elif hourly_rejection:reason="HOURLY_LEVEL_TOUCH_AND_REJECTION";fill=bar.close
   elif bar.timestamp+timedelta(minutes=5)>=cutoff:reason="TIME_EXIT";fill=bar.close
  if reason:
   return dict(p,status="CLOSED_ESTIMATE",exit_price=str(fill),exit_reason=reason,
@@ -286,6 +293,9 @@ def replay(capture,day,kind,c,now,starting_equity=None,*,signal_fn=None):
      contract_month=contract["contract_month"],quantity=1,entry_price=str(bar.open),opened_market_at=bar.timestamp.isoformat(),
      signal_market_at=pending["signal_at"],profile_vah=profile["vah"],profile_val=profile["val"],
      target_price=str(target) if target is not None else None,profile_model=MODEL,stop_pnl_usd=str(-number(c["hard_stop_usd"])),peak_close_pnl_usd="0")
+    if pending.get("entry_model")=="HOURLY_CONTINUATION":
+     position.update(entry_model="HOURLY_CONTINUATION",hourly_level=pending["hourly_level"],hourly_level_touched=False,
+      hourly_bias_evidence=pending["hourly_bias_evidence"],minimum_room_usd=str(c["hourly_minimum_room_usd"]))
     entered=True;entries+=1
   pending=None;exited=False
   if position:
@@ -296,6 +306,10 @@ def replay(capture,day,kind,c,now,starting_equity=None,*,signal_fn=None):
   prefix.append(bar);close_at=bar.timestamp+timedelta(minutes=5)
   if position is None and not exited and not entered and start<=close_at<=end and close_at<cutoff and entries<c["max_daily_entries"] and c["enabled"] and c["enabled_strategies"].get(kind,False):
    s=signal(kind,state,bar,today[i-1] if i else None,i,profile,c) if signal_fn is None else signal_fn(kind,state,bar,today[i-1] if i else None,i,profile,c,prefix=prefix)
+   if kind=="breakout_test" and signal_fn is None and c.get("hourly_continuation_enabled",False) and s["status"]!="SIGNAL_OBSERVED":
+    continuation=hourly.signal(bar,today[i-1] if i else None,profile,c,prefix)
+    continuation["original_profile_reason"]=s["reason"]
+    s=continuation
    if s["status"]=="SIGNAL_OBSERVED":
     blocked=filters(s,prefix,losses,c)
     if blocked:s.update(status="WAIT",reason=blocked)
@@ -344,6 +358,8 @@ def run(day,root=ROOT,now=None):
      # A preinstalled next-session rule is forward eligible on its first day.
      if c.get("breakout_near_retest_enabled",False):
       activation["forward_sessions_after"]=(datetime.fromisoformat(c["breakout_near_retest_effective_session"])-timedelta(days=1)).date().isoformat()
+     if c.get("hourly_continuation_enabled",False):
+      activation["forward_sessions_after"]=(datetime.fromisoformat(c["hourly_continuation_effective_session"])-timedelta(days=1)).date().isoformat()
      atomic(activate,activation)
    path=state/("mes_vp_"+kind+"_journal.json")
    journal=load(path,dict(rule_version=VERSION,paper_only=True,broker_submissions=0,sessions={}))

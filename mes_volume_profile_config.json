@@ -45,5 +45,11 @@
   "breakout_max_entry_distance_points": "4",
   "breakout_retest_proximity_points": "1",
   "breakout_near_retest_effective_session": "2026-12-10",
-  "opening_ping_pong_enabled": true
+  "opening_ping_pong_enabled": true,
+  "hourly_continuation_enabled": true,
+  "hourly_continuation_effective_session": "2026-12-18",
+  "hourly_pivot_left": 2,
+  "hourly_pivot_right": 2,
+  "hourly_lookback_bars": 120,
+  "hourly_minimum_room_usd": "50"
 }
