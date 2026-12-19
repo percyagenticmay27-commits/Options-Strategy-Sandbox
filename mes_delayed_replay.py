@@ -26,7 +26,12 @@ LIMITATIONS=[
 ]
 
 def native_rows(capture,now):
- if capture.get('source')!='IBKR_MARKET_DATA' or capture.get('paper_only') is not True or capture.get('order_submission_enabled') is not False:
+ if capture.get('paper_only') is not True or capture.get('order_submission_enabled') is not False:
+  raise ValueError('IBKR_PAPER_CAPTURE_REQUIRED')
+ if capture.get('source')=='NINJATRADER_MCP_MARKET_DATA':
+  from mes_ninjatrader_feed import validate_capture
+  validate_capture(capture,now)
+ elif capture.get('source')!='IBKR_MARKET_DATA':
   raise ValueError('IBKR_PAPER_CAPTURE_REQUIRED')
  if capture.get('outside_rth') is not True:raise ValueError('MES_EXTENDED_HOURS_HISTORY_REQUIRED')
  c=capture['contract'];h=capture['history']
@@ -155,6 +160,7 @@ def run(source,day,root=ROOT,now=None):
   corrections=[];appended=0
   provider_symbol=capture['contract']['symbol']
   if seed:
+   if seed.get('source')!=capture.get('source'):raise ValueError('MES_PROVIDER_COHORT_MISMATCH')
    if not same_mes_contract(seed['contract'],capture['contract']):raise ValueError('REPLAY_CONTRACT_METADATA_CHANGED')
    # Retain accepted identity/label for stable hashes; keep the raw provider capture unchanged.
    capture=dict(capture,contract=dict(seed['contract']))

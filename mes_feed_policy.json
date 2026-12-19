@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "active_provider": "NINJATRADER_MES_V1",
+  "effective_session": "2026-12-21",
+  "cohort": "state/mes_feed_cohorts/ninjatrader-v1",
+  "previous_provider": "IBKR",
+  "paper_only": true,
+  "broker_submissions": 0,
+  "order_submission_enabled": false
+}

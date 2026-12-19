@@ -16,6 +16,9 @@ from mes_contract_roll import select as select_contract
 
 def run(root=ROOT,now=None,source=None,*,runners=None):
  root=Path(root);now=now or datetime.now(timezone.utc)
+ if source is None and runners is None:
+  from mes_ninjatrader_feed import selected,checkpoint
+  if selected(root,now):return checkpoint(root,now)
  source=Path(source) if source else root/'state/mes_ibkr_diagnostic_capture.json'
  day=now.astimezone(CT).date().isoformat()
  report=dict(at=now.isoformat(),session_date=day,scope='MES_ONLY',
