@@ -1,0 +1,23 @@
+[Unit]
+Description=Sandbox MES read-only five-minute collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tradebot
+WorkingDirectory=/home/tradebot/Options-Strategy-Sandbox
+ExecStart=/home/tradebot/Options-Strategy-Sandbox/.venv-mes-direct/bin/python -u mes_direct_service.py
+Restart=on-failure
+RestartSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/tradebot/Options-Strategy-Sandbox/state
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target

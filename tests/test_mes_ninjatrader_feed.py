@@ -84,3 +84,10 @@ def test_provider_cannot_splice_existing_seed(tmp_path):
     old=load(seed,{});old['source']='OTHER_PROVIDER';atomic(seed,old)
     with pytest.raises(ValueError,match='PROVIDER_COHORT'):
         run(path,'2026-11-24',tmp_path,now)
+
+
+def test_receipt_cutoff_excludes_bar_that_finishes_during_transfer():
+    b=bundle()
+    b['acquired_at']=(NOW-timedelta(seconds=1)).isoformat()
+    b['history']['bars'].append(dict(b['history']['bars'][0],timestamp=(NOW-timedelta(minutes=5)).isoformat()))
+    assert len(normalize(b,NOW+timedelta(seconds=10))['history']['time'])==1

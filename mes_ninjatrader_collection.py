@@ -34,7 +34,7 @@ def failure(reason, detail='', root=ROOT, now=None):
                 previous.get('books', {}).get('baseline', {}).get('horizon')))
     return save(root, receipt)
 
-def collect(input_path, root=ROOT, now=None, importer=None):
+def collect(input_path, root=ROOT, now=None, importer=None, cadence='HOURLY_NOT_CONTINUOUS'):
     root = Path(root)
     now = now or datetime.now(timezone.utc)
     (root/'state').mkdir(parents=True, exist_ok=True)
@@ -49,7 +49,7 @@ def collect(input_path, root=ROOT, now=None, importer=None):
                 provider=SOURCE, feed_version=VERSION, paper_only=True,
                 broker_submissions=0, input_sha256=hashlib.sha256(payload).hexdigest(),
                 acquired_at=bundle.get('acquired_at'),
-                automated_refresh='HOURLY_NOT_CONTINUOUS')
+                automated_refresh=cadence)
             save(root, receipt)
             result = (importer or ingest)(bundle, root=root, now=now)
             books = result.get('books', {})
@@ -79,8 +79,9 @@ def main():
     g.add_argument('--failure', choices=FAILURES)
     p.add_argument('--detail', default='')
     p.add_argument('--root', type=Path, default=ROOT)
+    p.add_argument('--cadence', choices=('HOURLY_NOT_CONTINUOUS','FIVE_MINUTE_DIRECT'), default='HOURLY_NOT_CONTINUOUS')
     a=p.parse_args()
-    result=collect(a.input,a.root) if a.input else failure(a.failure,a.detail,a.root)
+    result=collect(a.input,a.root,cadence=a.cadence) if a.input else failure(a.failure,a.detail,a.root)
     print(json.dumps(result))
     return 0 if result['status'] in ('COLLECTION_COMPLETE','MARKET_CLOSED') else 1
 

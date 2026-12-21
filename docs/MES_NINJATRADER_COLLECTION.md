@@ -51,3 +51,8 @@ guarantee session renewal or bypass that step.
 Paper-only. No account, order, position-close or risk-setting tools. Late
 captures are catch-up research and do not prove an earlier timely fill.
 Do not combine independent books or providers' returns.
+
+## Prepared direct service
+See MES_DIRECT_SERVER.md for the separately authorized server client and faster
+quote observations. Source is tested; activation and live direct verification
+remain pending. The hourly collection route above remains the rollback path.

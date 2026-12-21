@@ -66,7 +66,7 @@ def normalize(bundle, now):
     history = dict(chart_step=300,delayed=0,time=[],open=[],high=[],low=[],close=[],volume=[])
     for b in rows:
         when = stamp(b['timestamp'])
-        if when+timedelta(minutes=5)>now: continue
+        if when+timedelta(minutes=5)>min(now,acquired): continue
         if 'upVolume' not in b or 'downVolume' not in b:
             raise ValueError('NINJATRADER_ACTUAL_BAR_VOLUME_REQUIRED')
         history['time'].append(when.isoformat())
