@@ -1,0 +1,21 @@
+[Unit]
+Description=Sandbox SPX/XSP read-only collection and verified paper recovery v1.0.0
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Options-Strategy-Sandbox
+Environment=PYTHONPATH=%h/Trade-Option-Bot/src
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/Options-Strategy-Sandbox/.venv-mes-direct/bin/python -u %h/Options-Strategy-Sandbox/sandbox_options_delivery.py
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

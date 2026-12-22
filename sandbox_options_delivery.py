@@ -1,0 +1,252 @@
+"""Sandbox-owned options collection, versioned input adapter and immediate recovery."""
+from __future__ import annotations
+import argparse, asyncio, copy, fcntl, json, os, subprocess, sys, time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from forward_paper import atomic, load
+from options_input import VERSION, normalize, freshness, index_catalog, session_at, InputIssue
+from replay import timestamp, CT
+from sandbox_options_client import connect, ReadOnlySession, authorize, is_auth_error
+from sandbox_options_market import SandboxCollector
+from option_refresh_state import required
+from event_calendar import clearance, refresh as refresh_calendar
+
+ROOT=Path(__file__).resolve().parent
+STATE=ROOT/"state/options_delivery"
+PRIVATE=STATE/"private"
+PYTHON="/home/tradebot/Trade-Option-Bot/.venv/bin/python"
+OPTION_SOURCE=Path("/home/tradebot/Trade-Option-Bot/results/robinhood_option_research.json")
+BOOK_REPORTS={
+ "low_delta":("paper_book_low_delta.json","generated_at_utc"),
+ "comparison":("paper_book_comparison.json","generated_at_utc"),
+ "bearish_low_delta":("bearish_call_shadow_ledger.json","generated_at_utc"),
+ "bearish_comparison":("bearish_call_shadow_ledger.json","generated_at_utc"),
+ "original_bwb":("bwb_paper_ledger.json","last_scan_utc"),
+ "reversal_credit_bwb":("bwb_reversal_credit_paper_ledger.json","last_scan_utc"),
+ "regime_observations":("regime_shadow_latest.json","at"),
+}
+def utc():return datetime.now(timezone.utc)
+def safe_write(path,payload):
+    atomic(path,payload);os.chmod(path,0o600)
+def health(root,now):
+    out={}
+    for book,(name,key) in BOOK_REPORTS.items():
+        value=load(Path(root)/"state"/name,{})
+        stamp=value.get(key);age=None
+        try:age=(now-timestamp(stamp)).total_seconds()
+        except (TypeError,ValueError,AttributeError):pass
+        out[book]={"report":name,"reported_at":stamp,"report_age_seconds":age,
+                   "status":"CURRENT" if age is not None and -5<=age<=60 else "STALE"}
+    return out
+def window(now):
+    session=session_at(now)
+    if not session.get("is_trading_day"):return session,False
+    return session,timestamp(session["open"])<=now<=timestamp(session["close"])+timedelta(minutes=40)
+
+class Worker:
+    def __init__(self,root=ROOT):
+        self.root=Path(root).resolve()
+        protected=Path("/home/tradebot/Trade-Option-Bot").resolve()
+        if self.root==protected or protected in self.root.parents:
+            raise ValueError("OPTION_001_WRITE_FORBIDDEN")
+        self.state=self.root/"state/options_delivery"
+        self.private=self.state/"private"
+        self.state.mkdir(parents=True,exist_ok=True)
+        os.chmod(self.state,0o700)
+        self.collector=None;self.last_bucket=None;self.successes=0
+    def report(self,status,**kw):
+        data={"version":VERSION,"at":utc().isoformat(),"status":status,
+              "scope":"SANDBOX_SPX_XSP_OPTIONS_ONLY","paper_only":True,
+              "broker_submissions":0,"option_001_mutations":0,
+              "quote_age_limit_seconds":60,"books":health(self.root,utc()),**kw}
+        safe_write(self.state/"latest.json",data)
+        return data
+    def heartbeat(self):
+        # Recompute ages without restamping any acquisition or provider observation.
+        path=self.state/"latest.json"
+        latest=load(path,{})
+        if not latest:return
+        latest["checked_at_utc"]=utc().isoformat()
+        latest["books"]=health(self.root,utc())
+        safe_write(path,latest)
+        raw=load(self.state/"last_raw_batch.json",{})
+        if raw:safe_write(self.state/"freshness.json",freshness(raw,utc()))
+    def authorize_present(self):
+        return (self.private/"market_data_only_authorized.json").exists()
+    def second_request(self,now):
+        d=load(self.root/"state/second_quote_request.json",{})
+        pending=[]
+        for item in d.get("candidates",[]):
+            try:
+                if timestamp(item["deadline_at_utc"])>=now:pending.append(item)
+            except (KeyError,TypeError,ValueError,AttributeError):pass
+        return pending
+    def held_ids(self):
+        ids=set()
+        for name in ["bwb_paper_ledger.json","bwb_reversal_credit_paper_ledger.json",
+                     "sniper_paper_ledger.json"]:
+            book=load(self.root/"state"/name,{})
+            for row in book.get("open",[]):
+                if row.get("symbol") in {"SPX","XSP"}:ids.update(row.get("leg_ids",[]))
+        # Native credit-spread books retain real contract IDs in position legs.
+        for name in ["paper_book_low_delta.json","paper_book_comparison.json"]:
+            for row in load(self.root/"state"/name,{}).get("positions",[]):
+                for leg in row.get("legs",[]):
+                    key=leg.get("id") or leg.get("instrument_id")
+                    if key:ids.add(key)
+        for name in ["bearish_call_shadow_ledger.json"]:
+            for model in load(self.root/"state"/name,{}).get("profiles",{}).values():
+                for row in model.get("trades",[]):
+                    if row.get("status")=="CLOSED":continue
+                    for leg in row.get("legs",[]):
+                        key=leg.get("id") or leg.get("instrument_id")
+                        if key:ids.add(key)
+        return ids
+    def calendar(self,now):
+        p=self.root/"state/calendar.json";cache=load(p,{})
+        if clearance(cache,now)["status"]=="CALENDAR_UNAVAILABLE":
+            safe_write(p,refresh_calendar(now))
+    async def collect(self,ro):
+        if self.collector is None:
+            # Root is isolated Sandbox scratch; the imported collector never
+            # reads/writes OPTION-001 runtime or credentials through this path.
+            self.collector=SandboxCollector(self.state/"research",ro.call,required_ids=lambda:self.held_ids() | {i for c in self.second_request(utc()) for i in c.get("leg_ids",[])})
+        else:self.collector.call=ro.call
+        document,_=await self.collector.entry()
+        identities=index_catalog(self.collector.indexes or [])
+        document["index_identities"]=identities
+        document["source_schema_version"]="OPTION_RESEARCH_V2"
+        # The exact current provider IDs stay bound to references during translation.
+        normalized=normalize(document,identities)
+        if normalized["generated_at_utc"]!=document["generated_at_utc"]:
+            raise InputIssue("ADAPTER_RESTAMP_FORBIDDEN")
+        safe_write(self.state/"index_identities.json",identities)
+        safe_write(self.state/"last_raw_batch.json",document)
+        safe_write(self.state/"freshness.json",freshness(document,utc()))
+        return document
+    async def recover(self,document,session):
+        # Normalizer is repeated at publication boundary; no old batch restamping.
+        normalized=normalize(document,document.get("index_identities"))
+        inbox=self.root/"state/incoming_robinhood_batch.json"
+        safe_write(inbox,normalized)
+        session_path=self.state/"session.json"
+        safe_write(session_path,{"session":session})
+        started=utc()
+        proc=await asyncio.create_subprocess_exec(PYTHON,str(self.root/"refresh_recovery.py"),
+            "--root",str(self.root),"--input",str(inbox),"--session",str(session_path),
+            cwd=self.root,env={**os.environ,"PYTHONPATH":"/home/tradebot/Trade-Option-Bot/src"},
+            stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True)
+        try:code=await asyncio.wait_for(proc.wait(),95)
+        except asyncio.TimeoutError:
+            import signal
+            os.killpg(proc.pid,signal.SIGTERM)
+            try:await asyncio.wait_for(proc.wait(),5)
+            except asyncio.TimeoutError:
+                os.killpg(proc.pid,signal.SIGKILL);await proc.wait()
+            raise InputIssue("RECOVERY_TIMEOUT_RECONCILE")
+        result=load(self.root/"state/refresh_recovery.json",{})
+        try:current=timestamp(result.get("completed_at_utc"))>=started
+        except (ValueError,TypeError,AttributeError):current=False
+        if not current or code not in (0,75) or result.get("status")!="RESUMED":
+            reason=result.get("reason","RECOVERY_EXIT_"+str(code))
+            # Reason is locally generated validation text, no OAuth response bodies.
+            raise InputIssue("RECOVERY_NOT_COMPLETE",reason[:180])
+        source=document["generated_at_utc"]
+        report=load(self.root/"state/latest.json",{})
+        if report.get("feed_status")!="FRESH":
+            raise InputIssue("CURRENT_VERIFIED_FRAME_NOT_DELIVERED")
+        for book,value in health(self.root,utc()).items():
+            if value["status"]!="CURRENT":raise InputIssue("BOOK_REPORT_STALE",book)
+        self.successes+=1
+        request=load(self.root/"state/refresh_request.json",{})
+        if request.get("status")=="PENDING_CONNECTOR_REFRESH":
+            safe_write(self.root/"state/refresh_request.json",{**request,
+                "status":"SATISFIED","satisfied_at_utc":utc().isoformat(),
+                "accepted_source_acquired_at":source})
+        receipt={"at":utc().isoformat(),"version":VERSION,"source_acquired_at":source,
+            "evaluation_started_at":started.isoformat(),"session_date":session["date"],
+            "status":"DELIVERY_COMPLETE","recovery_exit":code,
+            "collection_origin":document.get("acquisition",{}).get("origin","SERVER_OWNED_READ_ONLY_COLLECTOR"),
+            "candidate_symbols":report.get("candidate_symbols",[]),
+            "feed_status":report.get("feed_status"),"books":health(self.root,utc()),
+            "new_paper_events":report.get("new_paper_events",0),
+            "second_quote_required":result.get("second_quote_required",False),
+            "entry_rules_unchanged":True,"paper_only":True,"broker_submissions":0}
+        safe_write(self.state/"receipt_latest.json",receipt)
+        with (self.state/"receipts.jsonl").open("a") as f:f.write(json.dumps(receipt)+"\n")
+        return self.report("DELIVERY_COMPLETE",receipt=receipt,successful_deliveries=self.successes)
+    async def once(self,verify=False):
+        now=utc();session,opened=window(now)
+        if not opened:return self.report("MARKET_CLOSED",detail="No market-data requests made.")
+        demand,why=required(self.root,now)
+        if not verify and not demand and not self.second_request(now):
+            return self.report("IDLE_NO_COLLECTION_REQUIRED",reason=why)
+        if not self.authorize_present():
+            return self.report("AUTH_REQUIRED",reason="SEPARATE_SANDBOX_SERVER_CONSENT_REQUIRED")
+        self.calendar(now) # Slow calendar downloads happen before time-sensitive quotes.
+        try:
+            async with connect(self.private) as native:
+                ro=await ReadOnlySession.create(native)
+                document=await asyncio.wait_for(self.collect(ro),150)
+                return await self.recover(document,session)
+        except asyncio.CancelledError:raise
+        except Exception as exc:
+            if is_auth_error(exc):
+                return self.report("AUTH_REQUIRED",reason="SANDBOX_PROVIDER_REAUTHORIZATION_REQUIRED",
+                                   error_type=type(exc).__name__)
+            code=exc.code if isinstance(exc,InputIssue) else "PROVIDER_OR_VALIDATION_FAILURE"
+            if code=="RECOVERY_TIMEOUT_RECONCILE":
+                control=load(self.state/"control.json",{})
+                safe_write(self.state/"control.json",{**control,"enabled":False,
+                    "reason":"RECONCILIATION_REQUIRED_AFTER_RECOVERY_TIMEOUT",
+                    "at":utc().isoformat()})
+                return self.report("RECONCILIATION_REQUIRED",reason=code)
+            detail=str(exc)[:220] if isinstance(exc,InputIssue) else None
+            return self.report("DELIVERY_FAILED",reason=code,detail=detail,
+                               error_type=type(exc).__name__)
+    async def run(self):
+        lock=(self.state/"worker.lock").open("a")
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        next_try=0;next_heartbeat=0
+        while True:
+            if time.monotonic()>=next_heartbeat:
+                self.heartbeat();next_heartbeat=time.monotonic()+10
+            now=utc();control=load(self.state/"control.json",{"enabled":True})
+            if not control.get("enabled",True):
+                self.report("PAUSED");await asyncio.sleep(5);continue
+            budget=int(control.get("verification_deliveries_remaining",0))
+            pending=self.second_request(now)
+            bucket=int((now.timestamp()-8)//300)
+            if time.monotonic()>=next_try and (budget>0 or pending or bucket!=self.last_bucket or self.held_ids()):
+                result=await self.once(verify=budget>0)
+                if result["status"]=="DELIVERY_COMPLETE":
+                    self.last_bucket=bucket
+                    if budget>0:
+                        control["verification_deliveries_remaining"]=budget-1
+                        safe_write(self.state/"control.json",control)
+                    next_try=time.monotonic()+(2 if result["receipt"]["second_quote_required"] else 30)
+                else:next_try=time.monotonic()+(60 if result["status"]=="AUTH_REQUIRED" else 15)
+            await asyncio.sleep(2)
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--root",type=Path,default=ROOT)
+    parser.add_argument("--authorize",action="store_true")
+    parser.add_argument("--once",action="store_true")
+    parser.add_argument("--verify",action="store_true")
+    args=parser.parse_args()
+    worker=Worker(args.root)
+    if args.authorize:
+        try:asyncio.run(authorize(worker.private))
+        except Exception as exc:
+            print(json.dumps({"status":"AUTH_REQUIRED" if is_auth_error(exc) else "AUTHORIZATION_FAILED",
+                              "error_type":type(exc).__name__}),flush=True)
+            return 1
+    elif args.once:
+        result=asyncio.run(worker.once(verify=args.verify))
+        print(json.dumps(result,sort_keys=True),flush=True)
+        return 0 if result["status"] in {"DELIVERY_COMPLETE","MARKET_CLOSED","IDLE_NO_COLLECTION_REQUIRED"} else 66
+    else:asyncio.run(worker.run())
+    return 0
+if __name__=="__main__":raise SystemExit(main())

@@ -382,7 +382,8 @@ def main():
         if clearance(calendar,now)['status']=='CALENDAR_UNAVAILABLE':
             calendar=refresh(now);atomic(args.calendar,calendar)
         s=load(args.session,{}).get('session') or {}
-        if s.get('source')!='ALPACA_CALENDAR' or s.get('is_trading_day') is not True:s={}
+        from options_input import valid_session
+        if not valid_session(s):s={}
         bwb_data=load(args.bwb_snapshot,{})
         outcome=execute_scan(root,now,[load(args.snapshot,{}),load(args.option_snapshot,{})],s,calendar,
                              bwb_snapshots=[bwb_data] if bwb_data else None)

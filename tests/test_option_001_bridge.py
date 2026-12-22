@@ -81,6 +81,10 @@ class OptionBridgeTests(unittest.TestCase):
   d=json.loads(OPTION_SOURCE.read_text())
   at=datetime.fromisoformat(d['generated_at_utc'].replace('Z','+00:00'))
   real_session=load(Path('/home/tradebot/Trade-PMCC-Bot/inputs/alpaca_pmcc_research.json'),{}).get('session',{})
+  catalog=load(Path(__file__).resolve().parents[1]/'state/options_delivery/index_identities.json',{})
+  if (d.get('market_context') or {}).get('benchmark_bars'):
+   self.assertTrue(catalog,'Live shape compatibility requires actual discovered index identities')
+   atomic(self.root/'state/options_delivery/index_identities.json',catalog)
   r,info=eligibility(OPTION_SOURCE,self.root,at,real_session,
        research_validator=validate_research_snapshot,prepare=prepare,enrich_contract=enrich_contract)
   self.assertEqual(r,'READY',r)

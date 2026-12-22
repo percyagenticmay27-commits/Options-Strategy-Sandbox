@@ -8,6 +8,7 @@ actual OPTION-001 research gate plus the Sandbox SPX/XSP evidence gate.
 from __future__ import annotations
 import argparse
 import json
+from copy import deepcopy
 import os
 import subprocess
 import sys
@@ -49,9 +50,12 @@ def eligibility(source,root,now,session,*,research_validator,prepare,enrich_cont
     verified,reason=research_validator(source,now=now)
     if not verified:return 'OPTION_001_RESEARCH_GATE_'+reason,None
     try:
+        current=deepcopy(current)
+        if isinstance((current.get('market_context') or {}).get('benchmark_bars'),dict):
+            current['index_identities']=load(root/'state/options_delivery/index_identities.json',{})
         validated=prepare(current,session,now,enrich_contract)
         counts={k:len(v['contracts']) for k,v in validated['symbols'].items()}
-        if not all(counts.get(k,0)>0 for k in ('SPX','XSP')):
+        if not any(counts.get(k,0)>0 for k in ('SPX','XSP')):
             return 'SANDBOX_SPX_XSP_VERIFIED_SURFACE_REQUIRED',None
     except (KeyError,ValueError,TypeError,AttributeError,ArithmeticError) as exc:
         return 'SANDBOX_EVIDENCE_GATE_'+str(exc)[:100],None

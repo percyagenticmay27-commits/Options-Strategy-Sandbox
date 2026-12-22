@@ -7,21 +7,22 @@ from pathlib import Path
 from observe import frames_from_snapshot, read_json, write_json
 from replay import iso, quotes_at, spot_at
 from robinhood_capture import PRODUCTS
+from options_input import normalize, valid_session
 
 
 def prepare(raw, session, now, enrich_contract):
-    if (session.get("source") != "ALPACA_CALENDAR"
-            or session.get("is_trading_day") is not True):
-        raise ValueError("Verified Alpaca trading session required")
+    raw = normalize(raw)
+    if not valid_session(session):
+        raise ValueError("Verified NY cash trading session required")
 
     symbols = {}
     for symbol in PRODUCTS:
-        rows = raw["symbols"][symbol]["contracts"]
+        rows = raw.get("symbols",{}).get(symbol,{}).get("contracts",[])
         contracts = []
         for row in rows:
             try:
                 contracts.append(enrich_contract(symbol, row))
-            except (ValueError, ArithmeticError, TypeError):
+            except (ValueError, ArithmeticError, TypeError, KeyError, AttributeError):
                 continue
         symbols[symbol] = {"contracts": contracts}
     snapshot = {
@@ -30,15 +31,26 @@ def prepare(raw, session, now, enrich_contract):
         "order_submission_enabled": False, "broker_execution_enabled": False,
         "live_trading_enabled": False, "generated_at_utc": raw["generated_at_utc"],
         "symbols": symbols, "market_context": raw["market_context"],
+        "adapter": raw.get("adapter"), "source_schema_version": "SANDBOX_RESEARCH_V1",
+        "collection_scope": raw.get("collection_scope","ENTRY_AND_MANAGEMENT"),
     }
     frames, status = frames_from_snapshot(snapshot, session, now)
-    if status != "FRESH" or {frame["symbol"] for frame in frames} != set(PRODUCTS):
-        raise ValueError(f"Incomplete snapshot: {status}")
+    usable=[];issues={}
     for frame in frames:
-        if spot_at(frame, now) is None or not quotes_at(frame, now):
-            raise ValueError(f"No fresh index or contract quote for {frame['symbol']}")
-        if frame.get("signal_at") is None:
-            raise ValueError(f"No current SPY bar context for {frame['symbol']}")
+        symbol=frame["symbol"];reasons=[]
+        if spot_at(frame, now) is None:reasons.append("STALE_OR_MISSING_UNDERLYING_QUOTE")
+        if not quotes_at(frame, now):reasons.append("STALE_OR_MISSING_OPTION_QUOTES")
+        if frame.get("signal_at") is None and raw.get("collection_scope")!="HELD_LEG_MANAGEMENT_ONLY":
+            reasons.append("MISSING_OR_STALE_SIGNAL_BARS")
+        if reasons:issues[symbol]=reasons
+        else:usable.append(symbol)
+    for symbol in PRODUCTS:
+        if symbol not in usable and symbol not in issues:
+            issues[symbol]=["NO_VERIFIED_CONTRACTS"]
+    if not usable:
+        raise ValueError("NO_VERIFIED_FRAMES:"+str(issues))
+    snapshot["symbols"]={s:records for s,records in snapshot["symbols"].items() if s in usable}
+    snapshot["input_health"]={"eligible_symbols":usable,"blocked_symbols":issues}
     return snapshot
 
 
