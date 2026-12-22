@@ -8,7 +8,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.auth import OAuthClientProvider
 from mcp.client.streamable_http import streamable_http_client
-from mcp.shared.auth import OAuthClientMetadata, OAuthToken, OAuthClientInformationFull
+from mcp.shared.auth import OAuthClientMetadata, OAuthToken, OAuthClientInformationFull, OAuthMetadata
 
 SERVER="https://mcp-demo.tradovateapi.com/mcp"
 ALLOWED=frozenset({"search_contracts","market_history","market_snapshot"})
@@ -52,7 +52,28 @@ class Provider(OAuthClientProvider):
         await super()._initialize()
         d=self.context.storage.read("tokens.json")
         if d: self.context.token_expiry_time=d.get("expires_at")
+    async def _discover_refresh_metadata(self):
+        if self.context.oauth_metadata is not None:
+            return
+        # Stored grants survive restarts; SDK endpoint discovery does not.
+        # Public discovery never sends an access token or a refresh token.
+        async with httpx.AsyncClient(timeout=15,follow_redirects=False) as discovery:
+            response=await discovery.get("https://mcp-demo.tradovateapi.com/.well-known/oauth-protected-resource/mcp")
+            response.raise_for_status()
+            resource=response.json()
+            if (resource.get("resource")!=SERVER or
+                resource.get("authorization_servers")!=["https://demo.tradovateapi.com"]):
+                raise ValueError("MES_AUTH_RESOURCE_OR_ISSUER_MISMATCH")
+            response=await discovery.get("https://demo.tradovateapi.com/.well-known/oauth-authorization-server")
+            response.raise_for_status()
+            metadata=response.json()
+        if (metadata.get("issuer")!="https://demo.tradovateapi.com" or
+            metadata.get("token_endpoint")!="https://demo.tradovateapi.com/auth/oauthtoken"):
+            raise ValueError("MES_AUTH_TOKEN_ENDPOINT_MISMATCH")
+        self.context.auth_server_url="https://demo.tradovateapi.com"
+        self.context.oauth_metadata=OAuthMetadata.model_validate(metadata)
     async def _refresh_token(self):
+        await self._discover_refresh_metadata()
         req=await super()._refresh_token()
         data=dict(parse_qsl(req.content.decode()))
         data["resource"]=SERVER
@@ -97,6 +118,11 @@ async def no_redirect(url): raise AuthRequired("INTERACTIVE_AUTHORIZATION_REQUIR
 async def no_callback(): raise AuthRequired("INTERACTIVE_AUTHORIZATION_REQUIRED")
 
 def provider(consent=None):
+    # Never emit SDK exception bodies that could contain an OAuth response.
+    import logging
+    logger=logging.getLogger("mcp.client.auth.oauth2")
+    logger.handlers=[logging.NullHandler()]
+    logger.propagate=False
     return Provider(server_url=SERVER,storage=Storage(),
         client_metadata=OAuthClientMetadata(
             client_name="Sandbox MES Read-Only Collector",

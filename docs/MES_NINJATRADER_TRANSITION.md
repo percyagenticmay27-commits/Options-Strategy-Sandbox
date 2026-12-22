@@ -29,8 +29,11 @@ Review old open estimates against their own contract and provider before resumin
 6. Require ALL_NINE_MES_BOOKS_UPDATED; inspect state/mes_feed_status.json and the
    cohort's state/mes_checkpoint_latest.json. Follow each book's latest/journal in that cohort.
 The module is data-only; it contains no broker execution or account endpoints.
-The scheduled server cannot independently call authenticated MCP: scheduled collectors
-must fetch and import genuine data. No continuous quote stream or guaranteed intrabar fills.
+The receipt wrapper is data-only. The separately authorized direct server client
+fetches genuine native observations and imports them through that same wrapper.
+Verify its current session receipts and all nine reports; an active systemd unit
+alone does not prove delivery. Faster observations are polling, not a continuous
+quote stream or guaranteed intrabar fills.
 
 ## Normalization
 Exact CME/MES product, native symbol, expiry, $5/point, tick .25/$1.25 are mandatory.

@@ -96,7 +96,14 @@ def test_refresh_has_exact_resource(monkeypatch,tmp_path):
     p=Provider(SERVER,OAuthClientMetadata(redirect_uris=["http://127.0.0.1:8765/callback"]),store)
     p.context.current_tokens=OAuthToken(access_token="TEST",token_type="Bearer",refresh_token="TEST_REFRESH")
     p.context.client_info=OAuthClientInformationFull(client_id="TEST_CLIENT",redirect_uris=["http://127.0.0.1:8765/callback"])
+    from mcp.shared.auth import OAuthMetadata
+    p.context.oauth_metadata=OAuthMetadata(
+        issuer="https://demo.tradovateapi.com",
+        authorization_endpoint="https://web.ninjatrader.com/oauth?env=demo",
+        token_endpoint="https://demo.tradovateapi.com/auth/oauthtoken",
+        response_types_supported=["code"])
     req=asyncio.run(p._refresh_token())
+    assert str(req.url)=="https://demo.tradovateapi.com/auth/oauthtoken"
     assert parse_qs(req.content.decode())["resource"]==[SERVER]
     assert int(req.headers["Content-Length"])==len(req.content)
 
@@ -124,3 +131,53 @@ def test_every_independent_book_is_required_for_direct_receipt(tmp_path,monkeypa
             svc.verify_receipts("EXACT_SOURCE_RECEIPT","MESH7",NOW)
         path.write_text(original)
     with pytest.raises(ValueError):svc.verify_receipts("STALE_RECEIPT","MESH7",NOW)
+
+
+def test_refresh_rediscovers_correct_endpoint_after_restart(monkeypatch,tmp_path):
+    import httpx
+    responses={
+      "https://mcp-demo.tradovateapi.com/.well-known/oauth-protected-resource/mcp":{
+        "resource":SERVER,"authorization_servers":["https://demo.tradovateapi.com"]},
+      "https://demo.tradovateapi.com/.well-known/oauth-authorization-server":{
+        "issuer":"https://demo.tradovateapi.com",
+        "authorization_endpoint":"https://web.ninjatrader.com/oauth?env=demo",
+        "token_endpoint":"https://demo.tradovateapi.com/auth/oauthtoken",
+        "response_types_supported":["code"]}}
+    calls=[]
+    class Discovery:
+        def __init__(self,*a,**kw):assert "auth" not in kw
+        async def __aenter__(self):return self
+        async def __aexit__(self,*a):pass
+        async def get(self,url):
+            calls.append(url)
+            return SimpleNamespace(raise_for_status=lambda:None,json=lambda:responses[url])
+    monkeypatch.setattr(httpx,"AsyncClient",Discovery)
+    p=Provider(SERVER,OAuthClientMetadata(redirect_uris=["http://127.0.0.1:8765/callback"]),Storage(tmp_path))
+    p.context.current_tokens=OAuthToken(access_token="UNIT_TEST",token_type="Bearer",refresh_token="UNIT_TEST_REFRESH")
+    p.context.client_info=OAuthClientInformationFull(client_id="UNIT_TEST_CLIENT",redirect_uris=["http://127.0.0.1:8765/callback"])
+    req=asyncio.run(p._refresh_token())
+    assert str(req.url)=="https://demo.tradovateapi.com/auth/oauthtoken"
+    assert parse_qs(req.content.decode())["resource"]==[SERVER]
+    assert len(calls)==2
+
+@pytest.mark.parametrize("kind",["wrong_resource","wrong_issuer","wrong_token_endpoint"])
+def test_refresh_discovery_cannot_redirect_grants_elsewhere(kind,monkeypatch,tmp_path):
+    import httpx
+    resource={"resource":SERVER,"authorization_servers":["https://demo.tradovateapi.com"]}
+    metadata={"issuer":"https://demo.tradovateapi.com",
+       "authorization_endpoint":"https://web.ninjatrader.com/oauth?env=demo",
+       "token_endpoint":"https://demo.tradovateapi.com/auth/oauthtoken",
+       "response_types_supported":["code"]}
+    if kind=="wrong_resource":resource["resource"]="https://not-the-mcp.example"
+    if kind=="wrong_issuer":resource["authorization_servers"]=["https://wrong.example"]
+    if kind=="wrong_token_endpoint":metadata["token_endpoint"]="https://wrong.example/token"
+    class Discovery:
+        def __init__(self,*a,**kw):pass
+        async def __aenter__(self):return self
+        async def __aexit__(self,*a):pass
+        async def get(self,url):
+            data=resource if "oauth-protected-resource" in url else metadata
+            return SimpleNamespace(raise_for_status=lambda:None,json=lambda:data)
+    monkeypatch.setattr(httpx,"AsyncClient",Discovery)
+    p=Provider(SERVER,OAuthClientMetadata(redirect_uris=["http://127.0.0.1:8765/callback"]),Storage(tmp_path))
+    with pytest.raises(ValueError,match="MISMATCH"):asyncio.run(p._discover_refresh_metadata())

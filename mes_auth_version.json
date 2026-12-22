@@ -1,0 +1,12 @@
+{
+  "version": "1.0.0",
+  "scope": "MES_DIRECT_OAUTH_REFRESH_RECOVERY",
+  "checkpoint": "mes_auth_20261222T195845Z",
+  "baseline_github_commit": "310fb54296016f4d4009119ed97e3be83f869879",
+  "strategy_rules_changed": false,
+  "read_only_tools": [
+    "search_contracts",
+    "market_history",
+    "market_snapshot"
+  ]
+}

@@ -1,5 +1,5 @@
 # Direct MES server collector
-Prepared December 21, 2026. Stage: tested source, activation pending.
+Prepared December 21, 2026; authentication recovery v1.0.0 added December 22, 2026.
 This is Sandbox only. Other bots, accounts, existing task schedules, strategy
 configuration and existing replay ledgers are unchanged.
 
@@ -30,10 +30,11 @@ Do not paste the callback URL or tokens into chat. Callback expires in 15 minute
 Only after this completes can server data delivery be proven.
 
 ## Deployment
-deploy/sandbox-mes-direct.service is prepared for systemd. Installing/enabling
-this unit is pending the server-management access check; it was approved by
-the user, but Desktop Commander's installed version refused the reviewed call.
-No service is claimed active until systemd state and live receipts are verified.
+deploy/sandbox-mes-direct.service is installed as a system-level unit running
+as tradebot. Loading repaired source requires an administrator service restart.
+The unit is distinct from the user-level options-delivery service. Systemd
+being active is not proof of current authenticated collection; require the
+current-session receipts and individual book reports below.
 The dedicated .venv does not modify OPTION-001 dependencies.
 requirements-mes-direct.txt pins the installed dependencies for reproduction.
 
@@ -96,9 +97,38 @@ Validation:
   .venv-mes-direct/bin/python -m pytest -q tests/test_mes_direct.py
   /home/tradebot/Trade-Option-Bot/.venv/bin/python -m pytest -q \
     tests/test_mes_ninjatrader_feed.py tests/test_mes_ninjatrader_collection.py
-Live direct proof still requires separate OAuth consent and two collection
-cycles. Unit tests are not evidence of current provider delivery.
+A saved, usable grant can renew without another browser consent. Live proof
+requires two distinct native completed-bar horizons, current all-nine receipts
+and an actual faster-monitor heartbeat. Unit tests alone do not establish
+current provider delivery.
 
 Official references:
 https://docs.ninjatrader.com/mcp/authentication
 https://docs.ninjatrader.com/mcp/troubleshooting
+
+
+## Authentication recovery v1.0.0
+The deployed SDK attempted refresh before endpoint discovery when a process
+loaded an expired access token from disk. Without discovered metadata, its
+fallback endpoint was the MCP host's /token, which rejected the request. The
+daemon then fell back to interactive authorization even though the saved
+refresh grant could still be usable.
+
+Provider._discover_refresh_metadata now anonymously discovers the protected
+resource and its authorization server before building a refresh request.
+The resource must match the Demo MCP URL, the issuer must be the advertised
+Demo authorization server, and its token endpoint must match the verified
+Demo token endpoint. Grants are sent only through the SDK token exchange,
+with the exact MCP resource included. Neither access nor refresh tokens are
+printed, copied from another client, put into .env, or published.
+
+The saved NinjaTrader grant successfully renewed through this repaired path
+during open-session validation on December 22. All required read-only tools
+were available, and no broker write tools were exposed. The daemon's original
+30-minute initialize-only keepalive and five-minute/15-second cadence remain
+unchanged. Strategy rules, contract-roll policy and nine journals are unchanged.
+
+Checkpoint: backups/mes_auth_20261222T195845Z/source with source_sha256.json.
+Public baseline: 310fb54296016f4d4009119ed97e3be83f869879.
+Restore only reviewed source on rollback; never restore/delete private grants,
+accepted captures, pinned bars or paper journals.
