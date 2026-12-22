@@ -68,6 +68,13 @@ class Worker:
         if not latest:return
         latest["checked_at_utc"]=utc().isoformat()
         latest["books"]=health(self.root,utc())
+        demand,_=required(self.root,utc())
+        if latest.get("status")=="DELIVERY_COMPLETE" and not demand and not self.held_ids():
+            latest["last_collection_status"]="DELIVERY_COMPLETE"
+            latest["status"]="IDLE_NO_COLLECTION_REQUIRED"
+            latest["reason"]="ALL_OPTION_BOOKS_FLAT_OUTSIDE_ENTRY_WINDOWS"
+        connection=load(self.state/"connection_health.json",{})
+        if connection:latest["connection_health"]=connection
         safe_write(path,latest)
         raw=load(self.state/"last_raw_batch.json",{})
         if raw:safe_write(self.state/"freshness.json",freshness(raw,utc()))
@@ -205,10 +212,28 @@ class Worker:
             detail=str(exc)[:220] if isinstance(exc,InputIssue) else None
             return self.report("DELIVERY_FAILED",reason=code,detail=detail,
                                error_type=type(exc).__name__)
+    async def keepalive(self):
+        # Protocol initialization only. No quote/history/contract tool is called.
+        # Keeps the SDK refresh lifecycle active over nights and weekends.
+        if not self.authorize_present():return False
+        try:
+            async with connect(self.private):pass
+        except Exception as exc:
+            status="AUTH_REQUIRED" if is_auth_error(exc) else "CONNECTION_UNAVAILABLE"
+            safe_write(self.state/"connection_health.json",{
+                "at":utc().isoformat(),"status":status,"error_type":type(exc).__name__,
+                "market_data_requests":0,"broker_submissions":0})
+            if status=="AUTH_REQUIRED":
+                self.report(status,reason="SANDBOX_PROVIDER_REAUTHORIZATION_REQUIRED")
+            return False
+        safe_write(self.state/"connection_health.json",{
+            "at":utc().isoformat(),"status":"AUTHORIZED_SESSION_INITIALIZED",
+            "market_data_requests":0,"broker_submissions":0})
+        return True
     async def run(self):
         lock=(self.state/"worker.lock").open("a")
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        next_try=0;next_heartbeat=0
+        next_try=0;next_heartbeat=0;next_keepalive=0
         while True:
             if time.monotonic()>=next_heartbeat:
                 self.heartbeat();next_heartbeat=time.monotonic()+10
@@ -217,6 +242,10 @@ class Worker:
                 self.report("PAUSED");await asyncio.sleep(5);continue
             budget=int(control.get("verification_deliveries_remaining",0))
             pending=self.second_request(now)
+            demand,_=required(self.root,now)
+            if budget==0 and not pending and not demand and time.monotonic()>=next_keepalive:
+                maintained=await self.keepalive()
+                next_keepalive=time.monotonic()+(1800 if maintained else 60)
             bucket=int((now.timestamp()-8)//300)
             if time.monotonic()>=next_try and (budget>0 or pending or bucket!=self.last_bucket or self.held_ids()):
                 result=await self.once(verify=budget>0)

@@ -64,3 +64,20 @@ Validation: use the Sandbox MCP SDK environment with
 PYTHONPATH=/home/tradebot/Trade-Option-Bot/src:$PWD and run pytest.
 Unit tests do not establish live provider delivery; two distinct authenticated
 receipts plus current per-book reports are required for live verification.
+
+
+## Patch v1.0.1
+The worker initializes an authenticated protocol session without market-data
+calls every 30 minutes while idle, including nights and weekends. The SDK may
+renew its own stored grant during initialization. No credentials are copied,
+logged or put into source configuration. Failures remain visible.
+
+A completed receipt remains immutable. Once all books are flat outside entry
+windows, live status explicitly becomes IDLE_NO_COLLECTION_REQUIRED rather
+than continuing to advertise the last delivery as current pricing. Per-book
+report ages continue advancing honestly.
+
+Live proof on December 22, 2026: two server-owned collections completed in the
+open NY session. Their detailed source observations and receipts remain private
+under state/options_delivery. These checks establish delivery, not entry
+eligibility after configured entry windows.

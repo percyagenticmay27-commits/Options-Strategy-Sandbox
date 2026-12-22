@@ -191,3 +191,31 @@ def test_heartbeat_updates_age_without_restamping_source(tmp_path,monkeypatch):
     assert status["at"]==NOW.isoformat() and status["status"]=="AUTH_REQUIRED"
     ages=json.loads((worker.state/"freshness.json").read_text())
     assert ages["acquisition_age_seconds"]==120
+
+
+def test_idle_keepalive_initializes_only_without_market_data_calls(tmp_path,monkeypatch):
+    from contextlib import asynccontextmanager
+    worker=delivery.Worker(tmp_path)
+    monkeypatch.setattr(worker,"authorize_present",lambda:True)
+    calls=[]
+    @asynccontextmanager
+    async def connect(private):
+        calls.append(private)
+        yield SimpleNamespace(call_tool=lambda *a: (_ for _ in ()).throw(AssertionError("no market-data calls")))
+    monkeypatch.setattr(delivery,"connect",connect)
+    assert asyncio.run(worker.keepalive()) is True
+    result=json.loads((worker.state/"connection_health.json").read_text())
+    assert result["market_data_requests"]==0
+    assert result["status"]=="AUTHORIZED_SESSION_INITIALIZED"
+    assert calls==[worker.private]
+
+def test_idle_health_does_not_claim_old_receipt_is_current_pricing(tmp_path,monkeypatch):
+    worker=delivery.Worker(tmp_path)
+    monkeypatch.setattr(delivery,"utc",lambda:NOW)
+    monkeypatch.setattr(delivery,"required",lambda *a:(False,"ALL_OPTION_BOOKS_FLAT_OUTSIDE_ENTRY_WINDOWS"))
+    monkeypatch.setattr(worker,"held_ids",lambda:set())
+    delivery.safe_write(worker.state/"latest.json",{"status":"DELIVERY_COMPLETE","at":NOW.isoformat()})
+    worker.heartbeat()
+    status=json.loads((worker.state/"latest.json").read_text())
+    assert status["status"]=="IDLE_NO_COLLECTION_REQUIRED"
+    assert status["last_collection_status"]=="DELIVERY_COMPLETE"

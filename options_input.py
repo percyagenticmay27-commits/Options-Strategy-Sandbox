@@ -5,7 +5,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 from replay import timestamp
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 ET = ZoneInfo("America/New_York")
 
 class InputIssue(ValueError):

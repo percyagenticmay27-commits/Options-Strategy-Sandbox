@@ -1,5 +1,5 @@
 [Unit]
-Description=Sandbox SPX/XSP read-only collection and verified paper recovery v1.0.0
+Description=Sandbox SPX/XSP read-only collection and verified paper recovery v1.0.1
 After=network-online.target
 Wants=network-online.target
 
