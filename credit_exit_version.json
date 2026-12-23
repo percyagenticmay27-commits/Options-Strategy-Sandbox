@@ -1,0 +1,21 @@
+{
+  "version": "1.0.0",
+  "checkpoint": "backups/credit_exit_20261223T194148Z",
+  "baseline_unchanged": true,
+  "credit_loss_multiple": "1",
+  "closing_cost_multiple": "2",
+  "source_sha256": {
+    "sandbox_options_delivery.py": "58e171fefa01cf5c2056afef9c93a23105732beed599c2a76ad49e021f3c8f26",
+    "credit_exit_shadow.py": "f6846f1642fec1f659949fd974c2e82000179c3f15d75aad77c2c17ffb237381",
+    "tests/test_credit_exit_shadow.py": "a623388c643c8cc4fbba5593e552f038bdbb077f56dcd586cad9437302b55e24",
+    "docs/CREDIT_EXIT_SHADOW.md": "14f582d656ae4642378afad01ae35d0a7daf3f55689d263aa6fd21a96786bfb3"
+  },
+  "validated_tests": {
+    "passed": 516,
+    "subtests": 17
+  },
+  "parent_source_sha256": {
+    "local_paper.py": "f0a7d4c85f1f5869cc7befc6c5c0cbcde8d89f310cde5f3f720163f1bebfa9e3",
+    "positions.py": "451f67192f68b0f8870cb4a5e810ae49a680089a86e203700c3d32dbf0961d28"
+  }
+}

@@ -68,7 +68,7 @@ class Worker:
         if not latest:return
         latest["checked_at_utc"]=utc().isoformat()
         latest["books"]=health(self.root,utc())
-        demand,_=required(self.root,utc())
+        demand,_=self.demand(utc())
         if latest.get("status")=="DELIVERY_COMPLETE" and not demand and not self.held_ids():
             latest["last_collection_status"]="DELIVERY_COMPLETE"
             latest["status"]="IDLE_NO_COLLECTION_REQUIRED"
@@ -88,6 +88,67 @@ class Worker:
                 if timestamp(item["deadline_at_utc"])>=now:pending.append(item)
             except (KeyError,TypeError,ValueError,AttributeError):pass
         return pending
+    def demand(self,now):
+        legacy,reason=required(self.root,now)
+        if legacy:return legacy,reason
+        from credit_exit_shadow import demand
+        try:
+            return (True,"CREDIT_EXIT_SHADOW_QUOTES_REQUIRED") if demand(self.root,now) else (False,reason)
+        except (ValueError,TypeError,KeyError,OSError):
+            safe_write(self.root/"state/credit_exit_shadow/latest.json",
+                dict(at=utc().isoformat(),status="DATA_UNAVAILABLE",reason="EXPERIMENT_STATE_INVALID",
+                     paper_only=True,broker_submissions=0,last_ledger_preserved=True))
+            return False,reason
+
+    async def credit_risk(self,ro):
+        try:return await self._credit_risk(ro)
+        except Exception as exc:
+            # Corrupt or unavailable experiment state must not block other books.
+            safe_write(self.root/"state/credit_exit_shadow/latest.json",
+                dict(at=utc().isoformat(),status="DATA_UNAVAILABLE",
+                     reason="EXPERIMENT_STATE_OR_PROCESSING_ERROR",error_type=type(exc).__name__,
+                     paper_only=True,broker_submissions=0,last_ledger_preserved=True))
+            return None
+
+    async def _credit_risk(self,ro):
+        # Own paired experiment; source ledger is strictly read-only.
+        from credit_exit_shadow import needed,PARENT,state_path
+        from option_bot.ops_collector import rows
+        now=utc();parent=load(PARENT,{})
+        positions=needed(self.root,now,parent)
+        if not positions:return None
+        dest=state_path(self.root)
+        proc=None
+        try:
+            ids=sorted({leg["instrument_id"] for r in positions for leg in r["legs"]})
+            raw=await ro.call("get_option_quotes",{"instrument_ids":ids})
+            quotes={}
+            for row in rows(raw,"results"):
+                quote=row.get("quote") or {}
+                if quote.get("instrument_id") in ids:quotes[quote["instrument_id"]]=quote
+            handoff=dest/"latest_input.json"
+            safe_write(handoff,dict(source="SANDBOX_READ_ONLY_EXACT_LEG_QUOTES",
+                acquired_at=utc().isoformat(),parent={"paper_only":parent.get("paper_only"),
+                "open":parent.get("open",[])},quotes=quotes))
+            proc=await asyncio.create_subprocess_exec(PYTHON,str(self.root/"credit_exit_shadow.py"),
+                "--root",str(self.root),"--input",str(handoff),cwd=self.root,
+                stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
+            await asyncio.wait_for(proc.wait(),20)
+            if proc.returncode:raise ValueError("CREDIT_EXIT_CHILD_FAILED")
+            return load(dest/"latest.json",{})
+        except Exception as exc:
+            if proc is not None and proc.returncode is None:
+                proc.kill();await proc.wait()
+            # Record a failed observation attempt without inventing a quote/fill.
+            from credit_exit_shadow import cycle
+            failed=cycle(self.root,utc(),{}, {})
+            safe_write(dest/"latest.json",dict(at=utc().isoformat(),version="CREDIT_EXIT_PAIR_V1_20261223",
+                open_positions=failed["open_positions"],books=failed["books"],
+                status="AUTH_REQUIRED" if is_auth_error(exc) else "DATA_UNAVAILABLE",
+                error_type=type(exc).__name__,last_ledger_preserved=True,
+                paper_only=True,broker_submissions=0,option_001_mutations=0))
+            return load(dest/"latest.json",{})
+
     def held_ids(self):
         ids=set()
         for name in ["bwb_paper_ledger.json","bwb_reversal_credit_paper_ledger.json",
@@ -108,6 +169,12 @@ class Worker:
                     for leg in row.get("legs",[]):
                         key=leg.get("id") or leg.get("instrument_id")
                         if key:ids.add(key)
+        try:
+            for row in load(self.root/"state/credit_exit_shadow/ledger.json",{}).get("positions",[]):
+                if row.get("status")=="OPEN":
+                    ids.update(leg["instrument_id"] for leg in row.get("legs",[]))
+        except (ValueError,TypeError,KeyError,OSError):
+            pass # The experiment reports its own failure; preserve existing held IDs.
         return ids
     def calendar(self,now):
         p=self.root/"state/calendar.json";cache=load(p,{})
@@ -186,7 +253,7 @@ class Worker:
     async def once(self,verify=False):
         now=utc();session,opened=window(now)
         if not opened:return self.report("MARKET_CLOSED",detail="No market-data requests made.")
-        demand,why=required(self.root,now)
+        demand,why=self.demand(now)
         if not verify and not demand and not self.second_request(now):
             return self.report("IDLE_NO_COLLECTION_REQUIRED",reason=why)
         if not self.authorize_present():
@@ -195,6 +262,12 @@ class Worker:
         try:
             async with connect(self.private) as native:
                 ro=await ReadOnlySession.create(native)
+                credit_report=await self.credit_risk(ro)
+                legacy_demand,_=required(self.root,utc())
+                if not verify and not legacy_demand and not self.second_request(utc()):
+                    return self.report("CREDIT_RISK_MONITORING",
+                        credit_exit_shadow=credit_report,
+                        reason="INDEPENDENT_CREDIT_SHADOW_ONLY_OTHER_BOOKS_UNCHANGED")
                 document=await asyncio.wait_for(self.collect(ro),150)
                 return await self.recover(document,session)
         except asyncio.CancelledError:raise
@@ -242,7 +315,7 @@ class Worker:
                 self.report("PAUSED");await asyncio.sleep(5);continue
             budget=int(control.get("verification_deliveries_remaining",0))
             pending=self.second_request(now)
-            demand,_=required(self.root,now)
+            demand,_=self.demand(now)
             if budget==0 and not pending and not demand and time.monotonic()>=next_keepalive:
                 maintained=await self.keepalive()
                 next_keepalive=time.monotonic()+(1800 if maintained else 60)
