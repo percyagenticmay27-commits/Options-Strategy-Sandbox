@@ -57,7 +57,7 @@ def indicator_snapshot(rows,now):
         hourly=str(slow[-1]),hourly_at_previous_close=str(slow[previous_index]),
         hourly_bar_end=(hours[-1].timestamp+timedelta(hours=1)).isoformat(),
         candle_start=bar.timestamp.isoformat(),candle_end=now.isoformat(),
-        open=str(bar.open),close=str(bar.close),previous_close=str(q[-2].close),
+        open=str(bar.open),high=str(bar.high),low=str(bar.low),close=str(bar.close),previous_close=str(q[-2].close),
         indicator_history='NATIVE_ETH_COMPLETED',hour_alignment='UTC_TOP_OF_HOUR',hma_integer_lengths=[10,21,4])
 
 
@@ -140,8 +140,10 @@ def entry_cutoff(opened,session_close):
     return min(local_cutoff,session_close-timedelta(minutes=15))
 
 
-def replay(capture,day,now):
-    settings=settings_for(day);version=version_for(day)
+def replay(capture,day,now,*,entry_evaluator=None,strategy_version=None,strategy_settings=None):
+    settings=settings_for(day) if strategy_settings is None else strategy_settings
+    version=version_for(day) if strategy_version is None else strategy_version
+    entry_evaluator=entry_step if entry_evaluator is None else entry_evaluator
     contract,history,rows,cal=native_rows(capture,now)
     if day>now.astimezone(CT).date().isoformat():raise ValueError('FUTURE_REPLAY_DATE')
     if contract['last_trading_date']<=day.replace('-',''):raise ValueError('CONTRACT_EXPIRED')
@@ -181,7 +183,7 @@ def replay(capture,day,now):
                 reason=opposing_exit(position,snapshot)
                 if reason:completed.append(closed(position,bar,bar.close,reason));position=None;exited=True;state.clear()
             elif not exited and not entered and end<=entry_end and entries<2:
-                signal=entry_step(state,snapshot);decisions.append(dict(market_at=end.isoformat(),**signal))
+                signal=entry_evaluator(state,snapshot);decisions.append(dict(market_at=end.isoformat(),**signal))
                 if signal['status']=='SIGNAL_OBSERVED':pending=signal
     gains=[number(p['estimated_gross_pnl_usd']) for p in completed]
     return dict(strategy_id=version,signal_rule_version=version,mode='DELAYED_BAR_REPLAY_ESTIMATE',
