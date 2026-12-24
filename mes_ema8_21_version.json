@@ -1,0 +1,20 @@
+{
+  "version": "1.0.0",
+  "checkpoint": "backups/mes_ema8_21_20261224T010327Z",
+  "strategy_id": "MES_EMA8_21_STRUCTURE_LADDER_V1",
+  "activation_hit_overrides_losing_close": true,
+  "original_nine_rules_changed": false,
+  "tests_passed": 536,
+  "subtests_passed": 17,
+  "source_sha256": {
+    "mes_ema8_21_structure.py": "d9a26ac5b623f94df3f60ed30a3c06d1c05a9c1ae5ba66a2435e08194de2ade7",
+    "tests/test_mes_ema8_21_structure.py": "1410d5a572d20cf28d9c88e182350f268844db123c0eb94c5cc70f9722e1fc58",
+    "docs/MES_EMA8_21_STRUCTURE.md": "7e66a01e065a55f51f89f0ed4bfc3c60ca6b150a17c3defb14c2a7b65231dc79",
+    "mes_checkpoint.py": "8a152f22caf279512f415403f8211f40f5cdc06c2fe8d74da8baf5d9f430d26c",
+    "mes_direct_service.py": "21ad0b9da6b044ce7cf1a7018e7f0711d468a88957906fd82c32e68676f645e0",
+    "mes_fast_paper.py": "1e2ae9e9abf14b9d0bf832d9fad7f4270358a36fb98f3caa080e3ca070bd6c69"
+  },
+  "deployment_status": "SOURCE_INSTALLED_SERVICE_RESTART_PENDING",
+  "fresh_session_delivery_verified": false,
+  "retrospective_initialization_excluded_from_forward": true
+}

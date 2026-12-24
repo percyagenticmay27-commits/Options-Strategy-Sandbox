@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import exchange_calendars as xc
 from mes_contract_policy import lead_month
 from mes_direct_client import ROOT, PRIVATE, Storage, provider, connect, call, authorize, AuthRequired
-from mes_fast_paper import FILES, evaluate
+from mes_fast_paper import FILES, evaluate, with_supplemental
 
 PYTHON="/home/tradebot/Trade-Option-Bot/.venv/bin/python"
 STATE=ROOT/"state/mes_direct"
@@ -149,7 +149,7 @@ async def run():
                             snapshots=await call(session,"market_snapshot",{"symbols":[symbol]})
                             s=snapshots["snapshots"]
                             if len(s)!=1 or s[0].get("symbol")!=symbol: raise ValueError("MATCHED_SNAPSHOT_REQUIRED")
-                            reports={b:read(COHORT/f,{}) for b,f in FILES.items()}
+                            reports=with_supplemental({b:read(COHORT/f,{}) for b,f in FILES.items()},COHORT)
                             monitor=read(STATE/"fast_paper_state.json",{})
                             events=evaluate(reports,s[0],utc(),monitor)
                             atomic(STATE/"fast_paper_state.json",monitor)

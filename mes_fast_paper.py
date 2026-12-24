@@ -63,3 +63,29 @@ def evaluate(reports,snapshot,now,state):
                 limitations="Observed bid/ask estimate; not a guaranteed fill; fees/slippage excluded.")
             item.update(status="CLOSED_QUOTE_ESTIMATE",exit=event); events.append(event)
     return events
+
+def with_supplemental(reports, directory):
+    """Optional research cannot block monitoring of the original nine books."""
+    import json
+    from pathlib import Path
+    reports=dict(reports)
+    try:
+        data=json.loads((Path(directory)/"mes_ema8_21_structure_latest.json").read_text())
+        if isinstance(data,dict) and data.get("strategy_id")=="MES_EMA8_21_STRUCTURE_LADDER_V1":
+            stamp(data["market_data_through"])
+            stamp(data["mandatory_exit"])
+            if not data.get("session_date") or not data.get("contract_symbol"):
+                return reports
+            positions=list(data.get("completed",[]))
+            if data.get("open_estimate"): positions.append(data["open_estimate"])
+            for p in positions:
+                identity("ema8_21_structure",p)
+                stamp(p["opened_market_at"])
+                if p["direction"] not in ("BULLISH","BEARISH"): return reports
+                for key in ("entry_price","stop_pnl_usd"):
+                    if not D(p[key]).is_finite(): return reports
+                if D(str(p.get("quantity",1)))!=1: return reports
+            reports["ema8_21_structure"]=data
+    except (OSError,ValueError,TypeError,KeyError,ArithmeticError):
+        pass
+    return reports

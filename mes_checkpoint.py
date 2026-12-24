@@ -71,6 +71,17 @@ def run(root=ROOT,now=None,source=None,*,runners=None):
     horizon=extra['market_data_through'],evaluation_scope=extra['evaluation_scope'])}
   except Exception as exc:
    report['supplemental_books']={'hma21_rejection':dict(status='FAILED',reason=type(exc).__name__+':'+str(exc))}
+ if runners is None:
+  try:
+   from mes_ema8_21_structure import run as ema_structure
+   extra=ema_structure(day,root,now)
+   if extra['market_data_through']!=base['market_data_through'] or extra['input_sha256']!=base['input_sha256']:
+    raise ValueError('MATCHED_BASELINE_INPUT_AND_HORIZON_REQUIRED')
+   report.setdefault('supplemental_books',{})['ema8_21_structure']=dict(status='COMPLETED',
+    horizon=extra['market_data_through'],evaluation_scope=extra['evaluation_scope'])
+  except Exception as exc:
+   report.setdefault('supplemental_books',{})['ema8_21_structure']=dict(status='FAILED',
+    reason=type(exc).__name__+':'+str(exc))
  ok=all(x['status']=='COMPLETED' for x in report['books'].values())
  return finish(('ALL_NINE_MES_BOOKS_UPDATED' if 'vp_breakout_ema' in funcs else 'ALL_EIGHT_MES_BOOKS_UPDATED') if ok else 'MES_SHADOW_PARTIAL_FAILURE',
   'INDEPENDENT_OF_OPTION_REFRESH')
