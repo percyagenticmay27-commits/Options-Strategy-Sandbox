@@ -91,8 +91,17 @@ def pending_second_quotes(root,now):
                                'maximum_loss':row.get('max_loss'),
                                'direction':'DOWN'})
     for filename,profile in [('bwb_paper_ledger.json','BWB_0DTE'),
-                             ('bwb_reversal_credit_paper_ledger.json','BWB_REVERSAL_CREDIT_V1')]:
-        bwb=load(Path(root)/'state'/filename,{})
+                             ('bwb_reversal_credit_paper_ledger.json','BWB_REVERSAL_CREDIT_V1'),
+                             ('bwb_contract_ladder_paper_ledger.json','BWB_CONTRACT_LADDER_PARTIAL_EXITS_V2_20261224'),
+                             ('bwb_adaptive_credit_paper_ledger.json','BWB_ADAPTIVE_CREDIT_OVERSHOOT_V1') ]:
+        try:bwb=load(Path(root)/'state'/filename,{})
+        except (ValueError,TypeError,OSError):
+            if filename in ('bwb_contract_ladder_paper_ledger.json','bwb_adaptive_credit_paper_ledger.json'):continue
+            raise
+        if filename in ('bwb_contract_ladder_paper_ledger.json','bwb_adaptive_credit_paper_ledger.json') and (
+            not isinstance(bwb,dict) or not isinstance(bwb.get('pending',{}),dict)
+            or not all(isinstance(v,dict) for v in bwb.get('pending',{}).values())):
+            continue
         for symbol,item in bwb.get('pending',{}).items():
             if recent(item.get('at'),now):
                 queued.append({'profile':profile,'symbol':symbol,'at':item['at'],

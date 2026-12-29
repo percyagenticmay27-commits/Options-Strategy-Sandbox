@@ -290,6 +290,21 @@ def execute_scan(root,now,snapshots,session,calendar,bwb_snapshots=None):
     bwb_frames=[{**f,'bwb_context':context_for(f,bwb_chosen or {},now)} for f in bwb_frames]
     management=bwb_management_frames(bwb_chosen,session,now)
     bwb=bwb_run(root,bwb_frames,now,management_frames=management)
+    # Independent quantity-ladder copy. Original BWB already ran unchanged.
+    try:
+        from bwb_contract_ladder import run as ladder_run
+        ladder=ladder_run(root,deepcopy(bwb_frames),now,management_frames=deepcopy(management))
+        report['bwb_contract_ladder']={'status':'EVALUATED',
+            'strategy':ladder['strategy'],'source_report':'state/bwb_contract_ladder_daily_evaluation.json',
+            'ladder':ladder['ladder'],'open_positions':len(ladder['open']),
+            'completed_positions':len(ladder['completed']),'new_paper_events':len(ladder['new_events']),
+            'paper_only':True,'broker_submissions':0}
+    except Exception as exc:
+        failed={'at':iso(now),'status':'FAILED','reason':type(exc).__name__+':'+str(exc),
+            'original_bwb_unaffected':True,'paper_only':True,'broker_submissions':0}
+        atomic(root/'state/bwb_contract_ladder_daily_evaluation.json',failed)
+        report['bwb_contract_ladder']=failed
+
     reversal_frames=[{**f,'bwb_context':context_for(f,bwb_chosen or {},now,require_forward_target=False)}
                      for f in bwb_frames]
     reversal=bwb_reversal_run(root,reversal_frames,now,management_frames=management)
@@ -298,6 +313,26 @@ def execute_scan(root,now,snapshots,session,calendar,bwb_snapshots=None):
         'evaluations':reversal['latest_evaluations'],
         'open_positions':len(reversal['open']),'completed_positions':len(reversal['completed']),
         'new_paper_events':len(reversal['new_events']),'paper_only':True,'broker_submissions':0}
+    # Independent adaptive credit BWB; failures remain isolated.
+    try:
+        from bwb_adaptive_credit import run as adaptive_run
+        adaptive = adaptive_run(root, deepcopy(reversal_frames), now,
+                                management_frames=deepcopy(management))
+        report['bwb_adaptive_credit'] = {
+            'status':'EVALUATED', 'strategy':adaptive['strategy'],
+            'source_report':'state/bwb_adaptive_credit_daily_evaluation.json',
+            'adaptive':adaptive['adaptive'], 'ladder':adaptive['ladder'],
+            'open_positions':len(adaptive['open']),
+            'completed_positions':len(adaptive['completed']),
+            'new_paper_events':len(adaptive['new_events']),
+            'paper_only':True, 'broker_submissions':0}
+    except Exception as exc:
+        failed = {'at':iso(now), 'status':'FAILED',
+                  'reason':type(exc).__name__+':'+str(exc),
+                  'original_bwb_unaffected':True, 'paper_only':True,
+                  'broker_submissions':0}
+        atomic(root/'state/bwb_adaptive_credit_daily_evaluation.json', failed)
+        report['bwb_adaptive_credit'] = failed
     bwb_coverage={f['symbol']:{'context_ready':f['bwb_context'].get('ready',False),
         'context_reason':f['bwb_context'].get('reason'),
         'fresh_option_quotes':len(quotes_at(f,now)),

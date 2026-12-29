@@ -16,6 +16,21 @@ def option_run(root,now):
  from bwb_reversal_credit import run as manage_credit
  manage_original(root,[],now)
  manage_credit(root,[],now)
+ try:
+  from bwb_contract_ladder import run as manage_ladder
+  manage_ladder(root,[],now)
+ except Exception as exc:
+  atomic(Path(root)/'state/bwb_contract_ladder_daily_evaluation.json',
+   {'at':now.isoformat(),'status':'FAILED','reason':type(exc).__name__+':'+str(exc),
+    'original_bwb_unaffected':True,'paper_only':True,'broker_submissions':0})
+
+ try:
+   from bwb_adaptive_credit import run as manage_adaptive
+   manage_adaptive(root,[],now)
+ except Exception as exc:
+   atomic(Path(root)/'state/bwb_adaptive_credit_daily_evaluation.json',
+     {'at':now.isoformat(),'status':'FAILED','reason':type(exc).__name__+':'+str(exc),
+      'original_bwb_unaffected':True,'paper_only':True,'broker_submissions':0})
  needed,reason=required(root,now)
  if not needed:return {'status':'IDLE_NO_OPTION_COLLECTION_REQUIRED','reason':reason,'scope':'SANDBOX_OPTIONS_ONLY'}
  root=Path(root);inbox=root/'state/incoming_robinhood_batch.json'

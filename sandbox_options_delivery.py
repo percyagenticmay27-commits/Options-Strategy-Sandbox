@@ -22,8 +22,11 @@ BOOK_REPORTS={
  "bearish_low_delta":("bearish_call_shadow_ledger.json","generated_at_utc"),
  "bearish_comparison":("bearish_call_shadow_ledger.json","generated_at_utc"),
  "original_bwb":("bwb_paper_ledger.json","last_scan_utc"),
+ "bwb_contract_ladder":("bwb_contract_ladder_daily_evaluation.json","at"),
+ "bwb_adaptive_credit":("bwb_adaptive_credit_daily_evaluation.json","at"),
  "reversal_credit_bwb":("bwb_reversal_credit_paper_ledger.json","last_scan_utc"),
  "regime_observations":("regime_shadow_latest.json","at"),
+ "revised_baseline":("credit_exit_shadow_v2/latest.json","at"),
 }
 def utc():return datetime.now(timezone.utc)
 def safe_write(path,payload):
@@ -31,12 +34,24 @@ def safe_write(path,payload):
 def health(root,now):
     out={}
     for book,(name,key) in BOOK_REPORTS.items():
-        value=load(Path(root)/"state"/name,{})
+        try:value=load(Path(root)/"state"/name,{})
+        except (ValueError,TypeError,OSError):
+            out[book]={"report":name,"status":"REPORT_UNAVAILABLE"};continue
+        if not isinstance(value,dict):
+            out[book]={"report":name,"status":"REPORT_UNAVAILABLE"};continue
         stamp=value.get(key);age=None
         try:age=(now-timestamp(stamp)).total_seconds()
         except (TypeError,ValueError,AttributeError):pass
         out[book]={"report":name,"reported_at":stamp,"report_age_seconds":age,
                    "status":"CURRENT" if age is not None and -5<=age<=60 else "STALE"}
+        if book=="bwb_adaptive_credit":
+            out[book]["evaluation_status"]=value.get("status")
+            if value.get("status")=="FAILED":
+                out[book].update(status="FAILED", reason=value.get("reason"))
+        if book=="revised_baseline":
+            out[book].update(evaluation_status=value.get("status"),
+                last_evaluation_at=value.get("last_evaluation_at"),
+                quotes_requested=value.get("no_market_quotes_requested") is not True)
     return out
 def window(now):
     session=session_at(now)
@@ -53,7 +68,7 @@ class Worker:
         self.private=self.state/"private"
         self.state.mkdir(parents=True,exist_ok=True)
         os.chmod(self.state,0o700)
-        self.collector=None;self.last_bucket=None;self.successes=0
+        self.collector=None;self.credit_collector=None;self.last_bucket=None;self.successes=0
     def report(self,status,**kw):
         data={"version":VERSION,"at":utc().isoformat(),"status":status,
               "scope":"SANDBOX_SPX_XSP_OPTIONS_ONLY","paper_only":True,
@@ -95,7 +110,7 @@ class Worker:
         try:
             return (True,"CREDIT_EXIT_SHADOW_QUOTES_REQUIRED") if demand(self.root,now) else (False,reason)
         except (ValueError,TypeError,KeyError,OSError):
-            safe_write(self.root/"state/credit_exit_shadow/latest.json",
+            safe_write(self.root/"state/credit_exit_shadow_v2/latest.json",
                 dict(at=utc().isoformat(),status="DATA_UNAVAILABLE",reason="EXPERIMENT_STATE_INVALID",
                      paper_only=True,broker_submissions=0,last_ledger_preserved=True))
             return False,reason
@@ -104,7 +119,7 @@ class Worker:
         try:return await self._credit_risk(ro)
         except Exception as exc:
             # Corrupt or unavailable experiment state must not block other books.
-            safe_write(self.root/"state/credit_exit_shadow/latest.json",
+            safe_write(self.root/"state/credit_exit_shadow_v2/latest.json",
                 dict(at=utc().isoformat(),status="DATA_UNAVAILABLE",
                      reason="EXPERIMENT_STATE_OR_PROCESSING_ERROR",error_type=type(exc).__name__,
                      paper_only=True,broker_submissions=0,last_ledger_preserved=True))
@@ -116,20 +131,37 @@ class Worker:
         from option_bot.ops_collector import rows
         now=utc();parent=load(PARENT,{})
         positions=needed(self.root,now,parent)
-        if not positions:return None
+        if not positions:
+            from credit_exit_shadow import idle_report
+            idle_report(self.root,now,parent)
+            return load(state_path(self.root)/"latest.json",{})
         dest=state_path(self.root)
         proc=None
         try:
-            ids=sorted({leg["instrument_id"] for r in positions for leg in r["legs"]})
-            raw=await ro.call("get_option_quotes",{"instrument_ids":ids})
-            quotes={}
-            for row in rows(raw,"results"):
-                quote=row.get("quote") or {}
-                if quote.get("instrument_id") in ids:quotes[quote["instrument_id"]]=quote
+            from decimal import Decimal
+            if self.credit_collector is None:
+                self.credit_collector=SandboxCollector(self.state/"credit_research",ro.call)
+            else:self.credit_collector.call=ro.call
+            ids={leg["instrument_id"] for r in positions for leg in r["legs"]}
+            contracts={}
+            for candidate in positions:
+                if "parent_position_id" in candidate:continue # Held pair needs exact-leg quotes only.
+                symbol=candidate["symbol"];day=candidate["trade_date"]
+                from revised_baseline_structures import uses_credit_override
+                if not uses_credit_override(candidate):
+                    continue # Baseline already verified exact native identities; fresh quotes still required.
+                available=await self.credit_collector.discover(symbol,day)
+                right="call" if candidate["structure"]=="CALL_CREDIT_SPREAD" else "put"
+                anchor=Decimal(next(leg["strike"] for leg in candidate["legs"] if leg["side"]=="SELL"))
+                nearby=sorted((r for r in available if r["type"]==right),
+                    key=lambda r:abs(Decimal(str(r["strike_price"]))-anchor))[:60]
+                contracts.setdefault(symbol,[]).extend(nearby)
+                ids.update(r["instrument_id"] for r in nearby)
+            quotes=await self.credit_collector.quotes(sorted(ids))
             handoff=dest/"latest_input.json"
             safe_write(handoff,dict(source="SANDBOX_READ_ONLY_EXACT_LEG_QUOTES",
                 acquired_at=utc().isoformat(),parent={"paper_only":parent.get("paper_only"),
-                "open":parent.get("open",[])},quotes=quotes))
+                "open":parent.get("open",[])},quotes=quotes,contracts=contracts))
             proc=await asyncio.create_subprocess_exec(PYTHON,str(self.root/"credit_exit_shadow.py"),
                 "--root",str(self.root),"--input",str(handoff),cwd=self.root,
                 stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
@@ -142,7 +174,7 @@ class Worker:
             # Record a failed observation attempt without inventing a quote/fill.
             from credit_exit_shadow import cycle
             failed=cycle(self.root,utc(),{}, {})
-            safe_write(dest/"latest.json",dict(at=utc().isoformat(),version="CREDIT_EXIT_PAIR_V1_20261223",
+            safe_write(dest/"latest.json",dict(at=utc().isoformat(),version="CREDIT_EXIT_PAIR_V2_DELTA30_TP65_20261223",
                 open_positions=failed["open_positions"],books=failed["books"],
                 status="AUTH_REQUIRED" if is_auth_error(exc) else "DATA_UNAVAILABLE",
                 error_type=type(exc).__name__,last_ledger_preserved=True,
@@ -156,6 +188,16 @@ class Worker:
             book=load(self.root/"state"/name,{})
             for row in book.get("open",[]):
                 if row.get("symbol") in {"SPX","XSP"}:ids.update(row.get("leg_ids",[]))
+        try:
+            for row in load(self.root/"state/bwb_contract_ladder_paper_ledger.json",{}).get("open",[]):
+                ids.update(row.get("leg_ids",[]))
+        except (ValueError,TypeError,KeyError,OSError,AttributeError):
+            pass # Optional ladder failure cannot suppress original held legs.
+        try:
+            for row in load(self.root/"state/bwb_adaptive_credit_paper_ledger.json",{}).get("open",[]):
+                ids.update(row.get("leg_ids",[]))
+        except (ValueError,TypeError,KeyError,OSError,AttributeError):
+            pass # Optional shadow failure cannot suppress other held legs.
         # Native credit-spread books retain real contract IDs in position legs.
         for name in ["paper_book_low_delta.json","paper_book_comparison.json"]:
             for row in load(self.root/"state"/name,{}).get("positions",[]):
@@ -170,7 +212,7 @@ class Worker:
                         key=leg.get("id") or leg.get("instrument_id")
                         if key:ids.add(key)
         try:
-            for row in load(self.root/"state/credit_exit_shadow/ledger.json",{}).get("positions",[]):
+            for row in load(self.root/"state/credit_exit_shadow_v2/ledger.json",{}).get("positions",[]):
                 if row.get("status")=="OPEN":
                     ids.update(leg["instrument_id"] for leg in row.get("legs",[]))
         except (ValueError,TypeError,KeyError,OSError):
@@ -252,7 +294,13 @@ class Worker:
         return self.report("DELIVERY_COMPLETE",receipt=receipt,successful_deliveries=self.successes)
     async def once(self,verify=False):
         now=utc();session,opened=window(now)
-        if not opened:return self.report("MARKET_CLOSED",detail="No market-data requests made.")
+        if not opened:
+            try:
+                from credit_exit_shadow import idle_report
+                idle_report(self.root,now)
+            except (ValueError,TypeError,KeyError,OSError):
+                pass # Revised-book errors never block original delivery status.
+            return self.report("MARKET_CLOSED",detail="No market-data requests made.")
         demand,why=self.demand(now)
         if not verify and not demand and not self.second_request(now):
             return self.report("IDLE_NO_COLLECTION_REQUIRED",reason=why)

@@ -1,0 +1,83 @@
+{
+  "version": "2.0.0",
+  "strategy_id": "BWB_CONTRACT_LADDER_PARTIAL_EXITS_V2_20261224",
+  "checkpoint": "backups/bwb_contract_ladder_20261224T193131Z",
+  "original_strategy_unchanged": true,
+  "original_source_and_ledger_sha256_at_activation": {
+    "bwb.py": "47cad03e3a11f5fcbe3187a4b564fe1e482de725806a7a2b8a1afa7a9d50f800",
+    "bwb_cycle.py": "64d7d763ae064372bf0732d3923b9ca5ca20e97683d8a60b7617390469394c1c",
+    "bwb_exit_management.py": "1ba4c2b4b7ad701f404e4525f7db04df9ae5fb0475e970177ca44993c9114819",
+    "bwb_context.py": "8865032cf42ab3f1c13d81db2ce255431930cf1ca84f56794387dc60b9aceab3",
+    "state/bwb_paper_ledger.json": "3b0853188f3619c123481dbd16f8dd2012170899a36147756e0bba8d3b8692f8"
+  },
+  "initial_units": 1,
+  "initial_wins": 0,
+  "promote_every_wins": 3,
+  "loss_step_down_units": 1,
+  "retain_wins_after_loss": true,
+  "maximum_units": null,
+  "unit_legs": [
+    1,
+    -2,
+    1
+  ],
+  "per_unit_purchase_limit_usd": "500",
+  "per_unit_defined_risk_limit_usd": "500",
+  "fee_round_trip_per_unit_usd": "5.20",
+  "source_sha256": {
+    "bwb_contract_ladder.py": "b747b4cf752abed18bd678f1307f0efc55f60f749b1262c5936acc5cf6cfc34e",
+    "tests/test_bwb_contract_ladder.py": "5199043eb75f6acddf2b756ccdf216edea16950816c36524743b3e9d5ca3e1b8",
+    "docs/BWB_CONTRACT_LADDER.md": "21471f8421435502491724feb7aa371aaa32844528dc7a804708a47a0b2c74f1",
+    "scan_paper.py": "40feba66daf1f3b6548698b76b8a4f6b65878f2e62a7bc1a028f91ee541bad4b",
+    "sandbox_checkpoint.py": "eb5fb8e1be9905cf6283d619ae57fc754f60bf0652b8c1ae6b9bcbd59ff92101",
+    "refresh_recovery.py": "5c8c804335e806480c186560722015b77f3b7e2fda314924a244785a74ac987b",
+    "option_refresh_state.py": "23ba8084886b732f295d0d8cdff1dbe55b8b65a546fcbcb8ba5c3efd594944bd",
+    "sandbox_options_delivery.py": "b25ce25856faf889e0c54b34a552e5a57f0309f1529252c77f04ffa95f0acca8",
+    "bwb_ladder_partials.py": "e5c57fb1ede39588b38555fb87a30118852bf38991c183bd16160797299e65b7",
+    "tests/test_bwb_ladder_partials.py": "dad1bda99532b41f88dcc311232b76a7676176f349bc2c42ccdbfc321bcaba96"
+  },
+  "validated_tests": {
+    "passed": 584,
+    "subtests": 17
+  },
+  "partial_exit_policy": "BWB_LADDER_PARTIAL_50_65_85_V2",
+  "partial_exit_plan": {
+    "one_unit": [
+      [
+        "0.50",
+        1
+      ]
+    ],
+    "two_units": [
+      [
+        "0.50",
+        1
+      ],
+      [
+        "0.65",
+        1
+      ]
+    ],
+    "three_or_more_units": [
+      [
+        "0.50",
+        1
+      ],
+      [
+        "0.65",
+        1
+      ],
+      [
+        "0.85",
+        "REMAINDER"
+      ]
+    ]
+  },
+  "profit_basis": "MAXIMUM_THEORETICAL_GROSS_PROFIT_PER_BWB_UNIT",
+  "body_strike_touch": "INFORMATIONAL_ONLY_NEW_V2_POSITIONS",
+  "ladder_result_basis": "AGGREGATE_CLOSED_POSITION_NET_PNL_AFTER_MODELED_FEES",
+  "partial_exits_do_not_advance_ladder": true,
+  "old_positions_keep_entry_policy": true,
+  "partial_exit_checkpoint": "backups/bwb_partial_exits_20261224T200758Z",
+  "validated_at": "2026-12-24T20:14:19.816776+00:00"
+}

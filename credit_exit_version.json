@@ -1,21 +1,82 @@
 {
-  "version": "1.0.0",
-  "checkpoint": "backups/credit_exit_20261223T194148Z",
+  "version": "4.0.0",
+  "checkpoint": "backups/baseline_tier_prechange_20261224T204450Z",
   "baseline_unchanged": true,
-  "credit_loss_multiple": "1",
-  "closing_cost_multiple": "2",
-  "source_sha256": {
-    "sandbox_options_delivery.py": "58e171fefa01cf5c2056afef9c93a23105732beed599c2a76ad49e021f3c8f26",
-    "credit_exit_shadow.py": "f6846f1642fec1f659949fd974c2e82000179c3f15d75aad77c2c17ffb237381",
-    "tests/test_credit_exit_shadow.py": "a623388c643c8cc4fbba5593e552f038bdbb077f56dcd586cad9437302b55e24",
-    "docs/CREDIT_EXIT_SHADOW.md": "14f582d656ae4642378afad01ae35d0a7daf3f55689d263aa6fd21a96786bfb3"
-  },
-  "validated_tests": {
-    "passed": 516,
-    "subtests": 17
-  },
+  "loss_multiple_of_profit_target": "2",
+  "stop_policy": "2X_SUM_FROZEN_PARTIAL_PROFIT_TARGETS",
+  "supported_structure_count": 8,
+  "short_delta_min": "0.30",
+  "short_delta_max": "0.35",
+  "delta_override_scope": "ONE_UNIT_SPX_XSP_DIRECTIONAL_CREDIT_VERTICALS",
+  "other_structures_selection": "ORIGINAL_BASELINE_EXACT_NATIVE_LEGS",
+  "state_directory": "state/credit_exit_shadow_v2",
+  "legacy_positions_keep_original_policy": true,
   "parent_source_sha256": {
     "local_paper.py": "f0a7d4c85f1f5869cc7befc6c5c0cbcde8d89f310cde5f3f720163f1bebfa9e3",
-    "positions.py": "451f67192f68b0f8870cb4a5e810ae49a680089a86e203700c3d32dbf0961d28"
-  }
+    "positions.py": "451f67192f68b0f8870cb4a5e810ae49a680089a86e203700c3d32dbf0961d28",
+    "payoff.py": "10e665123678270fdf71710cbb441474ce04c8088b78735deab66b7f3cda4f31",
+    "domain.py": "ff9d7b8c9acfaee4a9870c8ea72bc800d074e39b230c0444b76fc9378b81caf4"
+  },
+  "source_sha256": {
+    "credit_exit_shadow.py": "3911e76815cd81ae0f16cd3c68d60e8740d7d1920c1477da5442ffc77af53dbd",
+    "sandbox_options_delivery.py": "b25ce25856faf889e0c54b34a552e5a57f0309f1529252c77f04ffa95f0acca8",
+    "revised_baseline_structures.py": "ed44815dc969b66dd6d55093c4965fc1ddf422148b12d87bc8f1c1e281bb8d69",
+    "tests/test_credit_exit_shadow.py": "dc3cbd8d052acc33576110e02ef307ea5af3c9e9407a920c7f515a3a42d7636e",
+    "tests/test_revised_baseline_structures.py": "7b3282a0fce7733af1a01f7c7b6a630edd5e011dec5dcb5193c67cd488e304dd",
+    "docs/CREDIT_EXIT_SHADOW.md": "eae1ed1da5e2d87a6ab8266d41b9ad1f87e60c00b5169ecfe9b763a23a1594fb",
+    "revised_baseline_tiers.py": "a467bfabb663c160254326338a9daf99aeeb849234c6b95f90d2fadc48c6899b",
+    "tests/test_revised_baseline_tiers.py": "7d534cadcec1cdc168da0c261e54bf799df1b22b00a985b9a1268353f9d2dfe6"
+  },
+  "validated_tests": {
+    "passed": 598,
+    "subtests": 17
+  },
+  "validated_at": "2026-12-24T20:54:45.412283+00:00",
+  "strategy_version": "REVISED_BASELINE_CONTRACT_TIERS_PROFIT_FLOOR_V4_20261224",
+  "quantity_ladder": {
+    "initial_units": 1,
+    "promote_every_wins": 3,
+    "loss_step_down": 1,
+    "retain_wins_after_loss": true,
+    "maximum_units": null
+  },
+  "profit_plan": {
+    "one_unit": [
+      [
+        "0.65",
+        1
+      ]
+    ],
+    "two_units": [
+      [
+        "0.50",
+        1
+      ],
+      [
+        "0.65",
+        1
+      ]
+    ],
+    "three_or_more": [
+      [
+        "0.50",
+        1
+      ],
+      [
+        "0.65",
+        1
+      ],
+      [
+        "0.85",
+        "REMAINDER"
+      ]
+    ]
+  },
+  "profit_floor": {
+    "arm_fraction_of_unit_maximum_profit": "0.50",
+    "floor_fraction": "0.25"
+  },
+  "scaled_revised_risk_limits": true,
+  "control_receives_tier_multiplier": false,
+  "win_basis": "TOTAL_CLOSED_POSITION_RECORDED_GROSS_PNL_FEES_UNMODELED"
 }
