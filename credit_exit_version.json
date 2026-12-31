@@ -1,6 +1,6 @@
 {
-  "version": "4.0.0",
-  "checkpoint": "backups/baseline_tier_prechange_20261224T204450Z",
+  "version": "4.1.0",
+  "checkpoint": "backups/credit_bwb_flat_left_prechange_20261229T183407Z",
   "baseline_unchanged": true,
   "loss_multiple_of_profit_target": "2",
   "stop_policy": "2X_SUM_FROZEN_PARTIAL_PROFIT_TARGETS",
@@ -18,21 +18,21 @@
     "domain.py": "ff9d7b8c9acfaee4a9870c8ea72bc800d074e39b230c0444b76fc9378b81caf4"
   },
   "source_sha256": {
-    "credit_exit_shadow.py": "3911e76815cd81ae0f16cd3c68d60e8740d7d1920c1477da5442ffc77af53dbd",
-    "sandbox_options_delivery.py": "b25ce25856faf889e0c54b34a552e5a57f0309f1529252c77f04ffa95f0acca8",
-    "revised_baseline_structures.py": "ed44815dc969b66dd6d55093c4965fc1ddf422148b12d87bc8f1c1e281bb8d69",
+    "credit_exit_shadow.py": "b11c07fa00856ceeb76e17bf6794f4a9c0e9c22f1234094514efd346a73104c1",
+    "sandbox_options_delivery.py": "2212c23c72a7378e51ee1b9471508c78c63ae18ff6c4942a225ad53795ea4a49",
+    "revised_baseline_structures.py": "d4e2c4150c4fa66418fc785ca7a7e541581d8bf5b00b1f9a2f80d43d6c834690",
     "tests/test_credit_exit_shadow.py": "dc3cbd8d052acc33576110e02ef307ea5af3c9e9407a920c7f515a3a42d7636e",
-    "tests/test_revised_baseline_structures.py": "7b3282a0fce7733af1a01f7c7b6a630edd5e011dec5dcb5193c67cd488e304dd",
-    "docs/CREDIT_EXIT_SHADOW.md": "eae1ed1da5e2d87a6ab8266d41b9ad1f87e60c00b5169ecfe9b763a23a1594fb",
+    "tests/test_revised_baseline_structures.py": "5bf0d52555c0f07cf087faba1412573764dbf1535d355c9984416efef77d2c92",
+    "docs/CREDIT_EXIT_SHADOW.md": "2cdcad03d5f58557dd53cbd77d9c34f5da1090a4baa90d9616138fb9346d849d",
     "revised_baseline_tiers.py": "a467bfabb663c160254326338a9daf99aeeb849234c6b95f90d2fadc48c6899b",
     "tests/test_revised_baseline_tiers.py": "7d534cadcec1cdc168da0c261e54bf799df1b22b00a985b9a1268353f9d2dfe6"
   },
   "validated_tests": {
-    "passed": 598,
+    "passed": 632,
     "subtests": 17
   },
-  "validated_at": "2026-12-24T20:54:45.412283+00:00",
-  "strategy_version": "REVISED_BASELINE_CONTRACT_TIERS_PROFIT_FLOOR_V4_20261224",
+  "validated_at": "2026-12-29T18:36:53.112332+00:00",
+  "strategy_version": "REVISED_BASELINE_BWB_FLAT_LEFT_V4_1_20261229",
   "quantity_ladder": {
     "initial_units": 1,
     "promote_every_wins": 3,
@@ -78,5 +78,14 @@
   },
   "scaled_revised_risk_limits": true,
   "control_receives_tier_multiplier": false,
-  "win_basis": "TOTAL_CLOSED_POSITION_RECORDED_GROSS_PNL_FEES_UNMODELED"
+  "win_basis": "TOTAL_CLOSED_POSITION_RECORDED_GROSS_PNL_FEES_UNMODELED",
+  "bwb_entry_policy": {
+    "scope": "NEW_BWB_IN_PAIRED_REVISED_BASELINE_ONLY",
+    "required_structure": "CREDIT_CALL_BWB",
+    "reference": "DIRECT_PROVIDER_INDEX_DISCOVERY",
+    "max_reference_age_seconds": 60,
+    "spot_strictly_below_lowest_strike": true,
+    "two_leg_entry_unchanged": true,
+    "parent_unchanged": true
+  }
 }

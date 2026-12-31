@@ -121,6 +121,49 @@ def entry(candidate,quotes,now):
         delta_policy="BASELINE_EXACT_LEGS_REVISED_DELTA_ONLY_DIRECTIONAL_CREDIT_VERTICALS")
     return out
 
+# This admission guard is only called by the independent paired experiment.
+# The parent book and all non-BWB structures retain their existing rules.
+BWB_FLAT_LEFT_REJECTIONS={"BWB_FLAT_LEFT_CREDIT_CALL_REQUIRED",
+                          "BWB_FLAT_LEFT_GEOMETRY_REQUIRED",
+                          "BWB_ENTRY_NOT_ON_FLAT_LEFT"}
+
+def bwb_flat_left_geometry(row):
+    if row.get("structure")!="BROKEN_WING_BUTTERFLY":return None
+    legs=sorted(row["legs"],key=lambda leg:D(str(leg["strike"])))
+    if row.get("premium_type")!="CREDIT" or any(leg["right"]!="CALL" for leg in legs):
+        raise ValueError("BWB_FLAT_LEFT_CREDIT_CALL_REQUIRED")
+    if len(legs)!=3 or [(leg["side"],int(leg["quantity"])) for leg in legs]!=[("BUY",1),("SELL",2),("BUY",1)]:
+        raise ValueError("BWB_FLAT_LEFT_GEOMETRY_REQUIRED")
+    low,body,high=(D(str(leg["strike"])) for leg in legs)
+    if not (0<low<body<high and high-body>body-low):
+        raise ValueError("BWB_FLAT_LEFT_GEOMETRY_REQUIRED")
+    return low,body,high
+
+def bwb_flat_left_evidence(row,references,now):
+    geometry=bwb_flat_left_geometry(row)
+    if geometry is None:return None
+    low,body,high=geometry
+    premium=D(row["entry_premium"])
+    if premium<=0:raise ValueError("BWB_FLAT_LEFT_CREDIT_CALL_REQUIRED")
+    try:
+        ref=(references or {})[row["symbol"]]
+        if (ref["symbol"]!=row["symbol"] or not ref["instrument_id"]
+            or ref["identity_source"]!="DIRECT_PROVIDER_INDEX_DISCOVERY"):
+            raise ValueError("BWB_EXACT_INDEX_REFERENCE_REQUIRED")
+        at=datetime.fromisoformat(ref["timestamp"].replace("Z","+00:00"))
+        if at.tzinfo is None or not -5<=(now-at).total_seconds()<=60:
+            raise ValueError("BWB_INDEX_REFERENCE_STALE")
+        spot=D(str(ref["price"]))
+        if not spot.is_finite() or spot<=0:raise ValueError("BWB_EXACT_INDEX_REFERENCE_REQUIRED")
+    except (KeyError,TypeError,AttributeError,ArithmeticError) as exc:
+        raise ValueError("BWB_EXACT_INDEX_REFERENCE_REQUIRED") from exc
+    if spot>=low:raise ValueError("BWB_ENTRY_NOT_ON_FLAT_LEFT")
+    return dict(policy="CREDIT_CALL_BWB_STRICTLY_BELOW_LOWEST_STRIKE",
+        underlying_reference=deepcopy(ref),reference_age_seconds=(now-at).total_seconds(),
+        spot=str(spot),lowest_strike=str(low),body_strike=str(body),upper_strike=str(high),
+        flat_left_gross_profit_usd=str(premium*D(str(row["product"]["multiplier"]))*int(row["quantity"])),
+        payoff_basis="EXPIRATION_GROSS_BEFORE_FEES")
+
 def admit(position,existing,day):
     cfg=limits();symbol=position["symbol"]
     cap=D(str(cfg["spx_max_loss_per_trade"] if symbol=="SPX" else cfg["max_loss_per_trade"]))

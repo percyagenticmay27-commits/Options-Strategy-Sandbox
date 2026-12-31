@@ -69,7 +69,7 @@ def test_debit_baseline_loss_stop_not_credit_multiple(tmp_path):
         assert D(p["gross_realized_pnl_usd"])==-220
         assert p["exit_evidence"]["exit_policy"]==(tiers.POLICY if p["lane"]=="credit_1x_loss" else "BASELINE_POSITION_MANAGER")
 
-@pytest.mark.parametrize("kind",["DEBIT_BUTTERFLY","BROKEN_WING_BUTTERFLY","IRON_CONDOR","IRON_BUTTERFLY"])
+@pytest.mark.parametrize("kind",["DEBIT_BUTTERFLY","IRON_CONDOR","IRON_BUTTERFLY"])
 def test_other_baseline_structures_and_ratio_legs_preserved(tmp_path,kind):
     init(tmp_path);r=source(kind);q=general_quotes(r)
     report=m.cycle(tmp_path,T,dict(paper_only=True,open=[r]),q)
@@ -204,3 +204,61 @@ def test_debit_uses_baseline_size_on_the_relevant_side_only(tmp_path):
     assert out["open_positions"]==2 and out["status"]=="DATA_UNAVAILABLE"
     assert all(x["status"]=="OPEN" for x in ledger(tmp_path)["positions"])
     assert all(x["reason"]=="INSUFFICIENT_QUOTED_SIZE" for x in out["failures"])
+
+
+def bwb_reference(spot="7399",t=T,symbol="SPX"):
+    return {"SPX":dict(symbol=symbol,instrument_id="index-spx",price=spot,
+        timestamp=t.isoformat(),identity_source="DIRECT_PROVIDER_INDEX_DISCOVERY")}
+
+def credit_bwb():
+    r=source("BROKEN_WING_BUTTERFLY");r["premium_type"]="CREDIT";return r
+
+def test_bwb_flat_left_only_fresh_verified_index_admits_both_lanes(tmp_path):
+    init(tmp_path);r=credit_bwb();p=dict(paper_only=True,open=[r])
+    out=m.cycle(tmp_path,T,p,general_quotes(r),references=bwb_reference())
+    assert out["open_positions"]==2 and not out["failures"],out
+    for pos in ledger(tmp_path)["positions"]:
+        e=pos["bwb_entry_location_evidence"]
+        assert D(e["spot"])<D(e["lowest_strike"])
+        assert D(e["flat_left_gross_profit_usd"])>0
+        assert pos["legs"]==r["legs"]
+
+@pytest.mark.parametrize("ref,reason",[
+    (bwb_reference("7400"),"BWB_ENTRY_NOT_ON_FLAT_LEFT"),
+    (bwb_reference("7405"),"BWB_ENTRY_NOT_ON_FLAT_LEFT"),
+    (bwb_reference("7420"),"BWB_ENTRY_NOT_ON_FLAT_LEFT"),
+    (bwb_reference(t=T-timedelta(seconds=61)),"BWB_INDEX_REFERENCE_STALE"),
+    (bwb_reference(symbol="SPY"),"BWB_EXACT_INDEX_REFERENCE_REQUIRED"),
+    ({},"BWB_EXACT_INDEX_REFERENCE_REQUIRED")])
+def test_bwb_flat_left_rejects_boundary_body_right_and_unverified_spot(tmp_path,ref,reason):
+    init(tmp_path);r=credit_bwb()
+    out=m.cycle(tmp_path,T,dict(paper_only=True,open=[r]),general_quotes(r),references=ref)
+    assert out["open_positions"]==0 and not ledger(tmp_path)["positions"]
+    assert out["failures"][0]["reason"]==reason
+
+@pytest.mark.parametrize("debit,put",[(True,False),(False,True)])
+def test_bwb_flat_left_rejects_non_credit_or_put_structure(tmp_path,debit,put):
+    init(tmp_path);r=credit_bwb()
+    if debit:r["premium_type"]="DEBIT"
+    if put:
+        for leg in r["legs"]:leg["right"]="PUT"
+    out=m.cycle(tmp_path,T,dict(paper_only=True,open=[r]),general_quotes(r),references=bwb_reference())
+    assert out["open_positions"]==0
+    assert out["failures"][0]["reason"]=="BWB_FLAT_LEFT_CREDIT_CALL_REQUIRED"
+
+def test_bwb_quote_collection_uses_exact_index_not_equity():
+    import asyncio
+    from unittest.mock import patch
+    from sandbox_options_delivery import bwb_entry_references
+    class Collector:
+        def __init__(self):self.calls=[]
+        async def get(self,tool,**kw):
+            self.calls.append((tool,kw))
+            return ([dict(id="idx",symbol="SPX")] if tool=="get_indexes"
+                else [dict(instrument_id="idx",symbol="SPX",state="active",value="7399",venue_timestamp=T.isoformat())])
+    c=Collector()
+    with patch("option_bot.ops_collector.rows",side_effect=lambda response,key:response):
+        refs=asyncio.run(bwb_entry_references(c,{"SPX"}))
+        assert refs["SPX"]["instrument_id"]=="idx"
+        assert c.calls==[("get_indexes",{"symbols":"SPX"}),("get_index_quotes",{"instrument_ids":["idx"]})]
+        assert asyncio.run(bwb_entry_references(c,set()))=={}

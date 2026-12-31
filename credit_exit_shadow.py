@@ -12,7 +12,7 @@ import revised_baseline_tiers as tiers
 
 ROOT=Path(__file__).resolve().parent
 PARENT=Path("/home/tradebot/Trade-Option-Bot/results/option_001_paper_ledger.json")
-VERSION="REVISED_BASELINE_CONTRACT_TIERS_PROFIT_FLOOR_V4_20261224"
+VERSION="REVISED_BASELINE_BWB_FLAT_LEFT_V4_1_20261229"
 SHORT_DELTA_MIN=D("0.30")
 SHORT_DELTA_MAX=D("0.35")
 CHALLENGER_PROFIT_FRACTION=D("0.65")
@@ -258,7 +258,7 @@ def metrics(rows):
         average_loss_usd=str(sum(losses)/len(losses)) if losses else None,
         win_rate_pct=str(100*D(len(wins))/len(vals)) if vals else None)
 
-def cycle(root,now,parent,quotes,contracts=None):
+def cycle(root,now,parent,quotes,contracts=None,references=None):
     root=safe_root(root);p=state_path(root);a=activation(root,now)
     with (p/"lock").open("a+") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
@@ -317,7 +317,11 @@ def cycle(root,now,parent,quotes,contracts=None):
                             entry_contract_evidence=chosen.get("selection_contract_evidence"),
                             entry_provenance="FORWARD_REPRICED_PARENT_SELECTION",
                             short_delta_min=str(SHORT_DELTA_MIN),short_delta_max=str(SHORT_DELTA_MAX))
-                    else:common=structures.entry(source,quotes,now)
+                    else:
+                        structures.bwb_flat_left_geometry(source)
+                        common=structures.entry(source,quotes,now)
+                        evidence=structures.bwb_flat_left_evidence(common,references,now)
+                        if evidence:common["bwb_entry_location_evidence"]=evidence
                     # Parent identities/permissions are evidence; its simulated fills
                     # and management decisions are never copied as this book's fills.
                     for name in ["entry_fills","exit_fills","exit_evidence","prev_valid_observation",
@@ -349,11 +353,12 @@ def cycle(root,now,parent,quotes,contracts=None):
                 except (ValueError,KeyError,TypeError,ArithmeticError) as exc:
                     failures.append(dict(parent_position_id=key,reason=str(exc)))
         report=dict(version=VERSION,at=now.isoformat(),session_date=day,activated_at=a.isoformat(),
-            status="DATA_UNAVAILABLE" if failures else "EVALUATED" if active else "MARKET_CLOSED",
+            status=("ENTRY_REJECTED" if failures and all(f["reason"] in structures.BWB_FLAT_LEFT_REJECTIONS for f in failures)
+                    else "DATA_UNAVAILABLE" if failures else "EVALUATED" if active else "MARKET_CLOSED"),
             last_evaluation_at=now.isoformat(),new_events=events,failures=failures,
             quantity_ladder=ladder,
             parent_decisions=[dict(parent_position_id=r.get("position_id"),structure=r.get("structure"),
-                premium_type=r.get("premium_type"),reason=eligibility_reason(r,now,a) or "ELIGIBLE_PARENT_ENTRY")
+                premium_type=r.get("premium_type"),reason=eligibility_reason(r,now,a) or next((f["reason"] for f in failures if f.get("parent_position_id")==r.get("position_id")), "ELIGIBLE_PARENT_ENTRY"))
                 for r in parent.get("open",[])],
             settlement_pending_count=sum(r.get("settlement_status")=="PENDING" for r in ledger["positions"]),
             open_positions=sum(r["status"]=="OPEN" for r in ledger["positions"]),
@@ -370,6 +375,8 @@ def cycle(root,now,parent,quotes,contracts=None):
                 scaled_risk_limits=True,control_fixed_quantity=True,
                 lane_display_names={"credit_1x_loss":"REVISED_BASELINE","control_half_max_loss":"PAIRED_CONTROL"},
                 supported_structures=sorted(structures.SUPPORTED),
+                bwb_entry_policy="CREDIT_CALL_BWB_STRICTLY_BELOW_LOWEST_STRIKE",
+                bwb_entry_reference_max_age_seconds=60,
                 baseline_config_read_only=str(structures.CONFIG)),
             costs="NATURAL_BID_ASK_INCLUDED_FEES_AND_EXTRA_SLIPPAGE_NOT_MODELED",
             no_historical_fill_backdating=True)
@@ -408,4 +415,4 @@ if __name__=="__main__":
         d=load(args.input,{})
         if d.get("source")!="SANDBOX_READ_ONLY_EXACT_LEG_QUOTES":raise ValueError("SOURCE_REQUIRED")
         if not -5<=(now-stamp(d["acquired_at"])).total_seconds()<=AGE:raise ValueError("FRESH_HANDOFF_REQUIRED")
-        print(json.dumps(cycle(args.root,now,d["parent"],d["quotes"],d.get("contracts"))))
+        print(json.dumps(cycle(args.root,now,d["parent"],d["quotes"],d.get("contracts"),d.get("references"))))

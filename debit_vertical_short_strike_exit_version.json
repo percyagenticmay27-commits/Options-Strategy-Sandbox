@@ -1,0 +1,26 @@
+{
+  "version": "1.0.0",
+  "strategy_id": "DEBIT_VERTICAL_SHORT_STRIKE_PROXIMITY_EXIT_V1",
+  "display_name": "Debit Vertical | Short-Strike Proximity Exit (vs Half-Max-Loss)",
+  "checkpoint": "backups/debit_vertical_short_strike_exit_prechange_20261229T194921Z",
+  "validated_tests": {
+    "passed": 653,
+    "subtests": 17
+  },
+  "validated_at": "2026-12-29T19:52:49.067429+00:00",
+  "source_sha256": {
+    "debit_vertical_short_strike_exit.py": "6af1c57bc64fee475491da61e1f7b47a305724300154e27d24328663753a6e91",
+    "sandbox_options_delivery.py": "75e4c550a7451a4b99c7b6306ad1df29cf8400795656a510563f44ebf645f592",
+    "tests/test_debit_vertical_short_strike_exit.py": "32dda1b008a87a9134aa48cb37619f15e22b73ab3b77a4edf5d623973351e35c",
+    "deploy/debit_proximity_guarded_reload.py": "0284dfb7fef2b706698c33e01d8f9691d624c42bf757345f4a53add7f3e3b2e0",
+    "docs/DEBIT_VERTICAL_SHORT_STRIKE_EXIT.md": "0fcf6a06398fb8874708f7ccf4ad7be9508b6c0145c5fdfe8aee4f25154c7358"
+  },
+  "unchanged_control_sha256": {
+    "credit_exit_shadow.py": "b11c07fa00856ceeb76e17bf6794f4a9c0e9c22f1234094514efd346a73104c1",
+    "revised_baseline_structures.py": "d4e2c4150c4fa66418fc785ca7a7e541581d8bf5b00b1f9a2f80d43d6c834690",
+    "revised_baseline_tiers.py": "a467bfabb663c160254326338a9daf99aeeb849234c6b95f90d2fadc48c6899b"
+  },
+  "paper_only": true,
+  "broker_submissions": 0,
+  "activation": "GUARDED_AFTER_SESSION_RELOAD"
+}

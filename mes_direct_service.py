@@ -96,6 +96,16 @@ async def collect(session):
     archived=archived.with_suffix(".json")
     if read(archived)!=bundle: raise ValueError("RAW_ARCHIVE_VERIFICATION_FAILED")
     path.unlink()
+    # Time-bounded supplemental reference bootstrap only when no core book
+    # has an open replay position (or the NY cash session has closed).
+    # An optional failure never changes the original collection receipt.
+    try:
+        from mes_vp_breakout_momentum_v3 import refresh_reference
+        current=utc();_,_,closed=session_window(current)
+        if current>=closed or not any(r.get("open_estimate") for r in reports.values()):
+            await refresh_reference(COHORT.parent,symbol,current,lambda name,args:call(session,name,args))
+    except Exception:
+        pass
     return symbol,receipt,reports
 
 def auth_error(exc):

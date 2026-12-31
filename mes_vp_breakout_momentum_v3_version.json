@@ -1,0 +1,22 @@
+{
+  "version": "1.0.0",
+  "strategy_version": "MES_VP_BREAKOUT_MOMENTUM_EMA8_21_RVOL_V3_20261229",
+  "checkpoint": "backups/vp_momentum_v3_prechange_20261229T191618Z",
+  "paper_only": true,
+  "broker_submissions": 0,
+  "existing_strategy_rules_unchanged": true,
+  "original_nine_book_delivery_contract_unchanged": true,
+  "validated_tests": {
+    "passed": 645,
+    "subtests": 17
+  },
+  "validated_at": "2026-12-29T19:20:15.669012+00:00",
+  "source_sha256": {
+    "mes_vp_breakout_momentum_v3.py": "d174d1d680a558bc4b733d2d2bbbf1ea81c4335fd0a9653d8920f7a0aa641bbe",
+    "mes_checkpoint.py": "3e3bc1a2a5cea692d9f1f1a0dd9c4592a9d8aa668863f0800556cef1197c1885",
+    "mes_fast_paper.py": "9e42ec6ab1776e0d8afa1904870f885734451da2aad67363e35cf2676ce35ebf",
+    "mes_direct_service.py": "4d30aef9c4667bfdb74d214091f5b90fc18678535ebb1240af6f7099df1885d8",
+    "tests/test_mes_vp_breakout_momentum_v3.py": "bf1b950b5031c0db37458e82ed74550b8777c7e4fbb79c4d67167f66a34ba23e",
+    "docs/MES_VP_MOMENTUM_V3.md": "473f5bf0f78553ae8ec7109e8f6bef8d84becb1a0806b11f9e927af42decea6d"
+  }
+}

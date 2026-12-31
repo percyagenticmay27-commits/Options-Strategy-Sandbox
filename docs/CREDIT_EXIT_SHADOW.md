@@ -106,3 +106,17 @@ while the revised book is flat; old code cannot manage an open v4 partial plan.
 Preserve ledgers, partial fills, observations, counters and capture timestamps.
 Original OPTION-001, Original BWB, BWB ladder and MES need no source restoration
 because this change does not edit them.
+
+
+### v4.1.0 — 2026-12-29: BWB entry location
+
+New broken-wing butterfly entries in the revised baseline and its paired control
+must be credit-paying call BWBs: buy lowest call, sell two middle calls, buy
+highest call, wider right wing. A freshly collected exact SPX/XSP index quote
+must be strictly below the lowest strike (not at the boundary or on the body).
+Missing, mismatched, stale, debit, put, and nonconforming entries are rejected
+with explicit reason codes. Positive flat-left expiration payoff is gross,
+before fees. Parent strikes are not modified or reselected. Two-leg spreads
+and other independent books are unchanged; open/closed historical positions
+are not rewritten. Existing positions continue ordinary risk management even
+without an index quote.

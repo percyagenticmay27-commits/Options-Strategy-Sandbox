@@ -69,23 +69,22 @@ def with_supplemental(reports, directory):
     import json
     from pathlib import Path
     reports=dict(reports)
-    try:
-        data=json.loads((Path(directory)/"mes_ema8_21_structure_latest.json").read_text())
-        if isinstance(data,dict) and data.get("strategy_id")=="MES_EMA8_21_STRUCTURE_LADDER_V1":
-            stamp(data["market_data_through"])
-            stamp(data["mandatory_exit"])
-            if not data.get("session_date") or not data.get("contract_symbol"):
-                return reports
+    books=(("ema8_21_structure","mes_ema8_21_structure_latest.json","MES_EMA8_21_STRUCTURE_LADDER_V1"),
+           ("vp_breakout_momentum_v3","mes_vp_breakout_momentum_v3_latest.json","MES_VP_BREAKOUT_MOMENTUM_EMA8_21_RVOL_V3_20261229"))
+    for book,filename,version in books:
+        try:
+            data=json.loads((Path(directory)/filename).read_text())
+            if not isinstance(data,dict) or data.get("strategy_id")!=version:continue
+            stamp(data["market_data_through"]);stamp(data["mandatory_exit"])
+            if not data.get("session_date") or not data.get("contract_symbol"):continue
             positions=list(data.get("completed",[]))
-            if data.get("open_estimate"): positions.append(data["open_estimate"])
+            if data.get("open_estimate"):positions.append(data["open_estimate"])
             for p in positions:
-                identity("ema8_21_structure",p)
-                stamp(p["opened_market_at"])
-                if p["direction"] not in ("BULLISH","BEARISH"): return reports
-                for key in ("entry_price","stop_pnl_usd"):
-                    if not D(p[key]).is_finite(): return reports
-                if D(str(p.get("quantity",1)))!=1: return reports
-            reports["ema8_21_structure"]=data
-    except (OSError,ValueError,TypeError,KeyError,ArithmeticError):
-        pass
+                identity(book,p);stamp(p["opened_market_at"])
+                if p["direction"] not in ("BULLISH","BEARISH"):raise ValueError("DIRECTION_INVALID")
+                if any(not D(p[k]).is_finite() for k in ("entry_price","stop_pnl_usd")):raise ValueError("PRICE_INVALID")
+                if D(str(p.get("quantity",1)))!=1:raise ValueError("QUANTITY_INVALID")
+            reports[book]=data
+        except (OSError,ValueError,TypeError,KeyError,ArithmeticError):
+            continue
     return reports

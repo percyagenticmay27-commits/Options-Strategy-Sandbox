@@ -27,6 +27,7 @@ BOOK_REPORTS={
  "reversal_credit_bwb":("bwb_reversal_credit_paper_ledger.json","last_scan_utc"),
  "regime_observations":("regime_shadow_latest.json","at"),
  "revised_baseline":("credit_exit_shadow_v2/latest.json","at"),
+ "debit_vertical_short_strike_proximity_exit":("debit_vertical_short_strike_proximity_exit/latest.json","at"),
 }
 def utc():return datetime.now(timezone.utc)
 def safe_write(path,payload):
@@ -48,7 +49,7 @@ def health(root,now):
             out[book]["evaluation_status"]=value.get("status")
             if value.get("status")=="FAILED":
                 out[book].update(status="FAILED", reason=value.get("reason"))
-        if book=="revised_baseline":
+        if book in ("revised_baseline","debit_vertical_short_strike_proximity_exit"):
             out[book].update(evaluation_status=value.get("status"),
                 last_evaluation_at=value.get("last_evaluation_at"),
                 quotes_requested=value.get("no_market_quotes_requested") is not True)
@@ -57,6 +58,23 @@ def window(now):
     session=session_at(now)
     if not session.get("is_trading_day"):return session,False
     return session,timestamp(session["open"])<=now<=timestamp(session["close"])+timedelta(minutes=40)
+
+async def bwb_entry_references(collector,symbols):
+    """Acquire direct index quotes only for prospective BWB entries."""
+    from option_bot.ops_collector import rows
+    if not symbols:return {}
+    indexes=rows(await collector.get("get_indexes",symbols=",".join(sorted(symbols))),"indexes")
+    identities={r["id"]:r["symbol"] for r in indexes if r["symbol"] in symbols}
+    if set(identities.values())!=set(symbols) or len(identities)!=len(symbols):
+        raise ValueError("EXACT_INDEX_IDENTITIES_REQUIRED")
+    refs={}
+    for q in rows(await collector.get("get_index_quotes",instrument_ids=list(identities)),"quotes"):
+        actual=identities.get(q.get("instrument_id"))
+        if actual is None or actual!=q.get("symbol") or q.get("state") not in ("","active") or actual in refs:
+            raise ValueError("INDEX_QUOTE_IDENTITY_MISMATCH")
+        refs[actual]=dict(symbol=actual,instrument_id=q["instrument_id"],price=q["value"],
+            timestamp=q["venue_timestamp"],identity_source="DIRECT_PROVIDER_INDEX_DISCOVERY")
+    return refs
 
 class Worker:
     def __init__(self,root=ROOT):
@@ -69,6 +87,7 @@ class Worker:
         self.state.mkdir(parents=True,exist_ok=True)
         os.chmod(self.state,0o700)
         self.collector=None;self.credit_collector=None;self.last_bucket=None;self.successes=0
+        self.proximity_collector=None;self.credit_quotes={}
     def report(self,status,**kw):
         data={"version":VERSION,"at":utc().isoformat(),"status":status,
               "scope":"SANDBOX_SPX_XSP_OPTIONS_ONLY","paper_only":True,
@@ -105,17 +124,23 @@ class Worker:
         return pending
     def demand(self,now):
         legacy,reason=required(self.root,now)
+        from debit_vertical_short_strike_exit import demand as proximity_demand
+        try:
+            proximity=proximity_demand(self.root,now)
+        except Exception:
+            proximity=False  # Isolate optional state failure.
         if legacy:return legacy,reason
         from credit_exit_shadow import demand
         try:
-            return (True,"CREDIT_EXIT_SHADOW_QUOTES_REQUIRED") if demand(self.root,now) else (False,reason)
+            return (True,"CREDIT_EXIT_SHADOW_QUOTES_REQUIRED") if demand(self.root,now) else ((True,"DEBIT_PROXIMITY_QUOTES_REQUIRED") if proximity else (False,reason))
         except (ValueError,TypeError,KeyError,OSError):
             safe_write(self.root/"state/credit_exit_shadow_v2/latest.json",
                 dict(at=utc().isoformat(),status="DATA_UNAVAILABLE",reason="EXPERIMENT_STATE_INVALID",
                      paper_only=True,broker_submissions=0,last_ledger_preserved=True))
-            return False,reason
+            return (True,"DEBIT_PROXIMITY_QUOTES_REQUIRED") if proximity else (False,reason)
 
     async def credit_risk(self,ro):
+        self.credit_quotes={}
         try:return await self._credit_risk(ro)
         except Exception as exc:
             # Corrupt or unavailable experiment state must not block other books.
@@ -158,10 +183,18 @@ class Worker:
                 contracts.setdefault(symbol,[]).extend(nearby)
                 ids.update(r["instrument_id"] for r in nearby)
             quotes=await self.credit_collector.quotes(sorted(ids))
+            self.credit_quotes=quotes
+            # Existing positions and ordinary spreads must not depend on index data.
+            bwb_symbols={r["symbol"] for r in positions if "parent_position_id" not in r
+                and r.get("structure")=="BROKEN_WING_BUTTERFLY"}
+            references={}
+            if bwb_symbols:
+                try:references=await bwb_entry_references(self.credit_collector,bwb_symbols)
+                except Exception:pass  # The BWB-only admission guard records missing reference.
             handoff=dest/"latest_input.json"
             safe_write(handoff,dict(source="SANDBOX_READ_ONLY_EXACT_LEG_QUOTES",
                 acquired_at=utc().isoformat(),parent={"paper_only":parent.get("paper_only"),
-                "open":parent.get("open",[])},quotes=quotes,contracts=contracts))
+                "open":parent.get("open",[])},quotes=quotes,contracts=contracts,references=references))
             proc=await asyncio.create_subprocess_exec(PYTHON,str(self.root/"credit_exit_shadow.py"),
                 "--root",str(self.root),"--input",str(handoff),cwd=self.root,
                 stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
@@ -180,6 +213,34 @@ class Worker:
                 error_type=type(exc).__name__,last_ledger_preserved=True,
                 paper_only=True,broker_submissions=0,option_001_mutations=0))
             return load(dest/"latest.json",{})
+
+    async def debit_proximity_risk(self,ro):
+        # Optional risk experiment never interferes with the original control.
+        from debit_vertical_short_strike_exit import needed,cycle,path
+        try:
+            now=utc();positions=needed(self.root,now)
+            if not positions:return cycle(self.root,now,{}, {})
+            if self.proximity_collector is None:
+                self.proximity_collector=SandboxCollector(self.state/"debit_proximity_research",ro.call)
+            else:self.proximity_collector.call=ro.call
+            ids={l["instrument_id"] for r in positions for l in r["legs"]}
+            quotes={k:v for k,v in self.credit_quotes.items() if k in ids}
+            missing=ids-set(quotes)
+            if missing:
+                try:quotes.update(await asyncio.wait_for(self.proximity_collector.quotes(sorted(missing)),12))
+                except Exception:pass  # independently record unavailable leg data
+            refs={}
+            # Direct index identities, not SPY proxy or a stale entry snapshot.
+            try:refs=await asyncio.wait_for(bwb_entry_references(self.proximity_collector,{r["symbol"] for r in positions}),8)
+            except Exception:pass  # still run the baseline exit safety net
+            return cycle(self.root,utc(),quotes,refs)
+        except Exception as exc:
+            try:
+                safe_write(path(self.root)/"latest.json",dict(at=utc().isoformat(),
+                    status="DATA_UNAVAILABLE",error_type=type(exc).__name__,
+                    reason="DEBIT_PROXIMITY_STATE_OR_PROCESSING_ERROR",paper_only=True,broker_submissions=0))
+            except Exception:pass
+            return None
 
     def held_ids(self):
         ids=set()
@@ -217,6 +278,11 @@ class Worker:
                     ids.update(leg["instrument_id"] for leg in row.get("legs",[]))
         except (ValueError,TypeError,KeyError,OSError):
             pass # The experiment reports its own failure; preserve existing held IDs.
+        try:
+            from debit_vertical_short_strike_exit import path
+            for row in load(path(self.root)/"ledger.json",{}).get("positions",[]):
+                if row.get("status")=="OPEN":ids.update(l["instrument_id"] for l in row["legs"])
+        except (ValueError,TypeError,KeyError,OSError):pass
         return ids
     def calendar(self,now):
         p=self.root/"state/calendar.json";cache=load(p,{})
@@ -273,7 +339,7 @@ class Worker:
         if report.get("feed_status")!="FRESH":
             raise InputIssue("CURRENT_VERIFIED_FRAME_NOT_DELIVERED")
         for book,value in health(self.root,utc()).items():
-            if value["status"]!="CURRENT":raise InputIssue("BOOK_REPORT_STALE",book)
+            if book!="debit_vertical_short_strike_proximity_exit" and value["status"]!="CURRENT":raise InputIssue("BOOK_REPORT_STALE",book)
         self.successes+=1
         request=load(self.root/"state/refresh_request.json",{})
         if request.get("status")=="PENDING_CONNECTOR_REFRESH":
@@ -300,6 +366,10 @@ class Worker:
                 idle_report(self.root,now)
             except (ValueError,TypeError,KeyError,OSError):
                 pass # Revised-book errors never block original delivery status.
+            try:
+                from debit_vertical_short_strike_exit import cycle
+                cycle(self.root,now,{}, {})
+            except (ValueError,TypeError,KeyError,OSError):pass
             return self.report("MARKET_CLOSED",detail="No market-data requests made.")
         demand,why=self.demand(now)
         if not verify and not demand and not self.second_request(now):
@@ -311,10 +381,11 @@ class Worker:
             async with connect(self.private) as native:
                 ro=await ReadOnlySession.create(native)
                 credit_report=await self.credit_risk(ro)
+                proximity_report=await self.debit_proximity_risk(ro)
                 legacy_demand,_=required(self.root,utc())
                 if not verify and not legacy_demand and not self.second_request(utc()):
                     return self.report("CREDIT_RISK_MONITORING",
-                        credit_exit_shadow=credit_report,
+                        credit_exit_shadow=credit_report,debit_vertical_short_strike_proximity_exit=proximity_report,
                         reason="INDEPENDENT_CREDIT_SHADOW_ONLY_OTHER_BOOKS_UNCHANGED")
                 document=await asyncio.wait_for(self.collect(ro),150)
                 return await self.recover(document,session)
