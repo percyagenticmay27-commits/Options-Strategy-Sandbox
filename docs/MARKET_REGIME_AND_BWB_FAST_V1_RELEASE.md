@@ -1,0 +1,5 @@
+# 2026-12-30 sandbox release: BWB fast confirmation and market regime V1
+
+Rollback: Git tag sandbox-regime-bwb-pre-20261230. The preceding commit includes the archived pre-upgrade source files and deployed MES and debit/credit exit support code required by the archived services. The local targeted archive SHA-256 was f4bfc1e9c8676c26e2ab279db57e13eebe65d493707153e03bc2520940cb42f8. The pre-upgrade version of sandbox_options_market.py is the source from the verified base GitHub branch; its diff to the release contains only the two VIX-context additions. The repository contains reviewed source, not runtime state.
+
+The new confirmation path is for the Reversal and Adaptive credit BWB paper books. The regime journal remains observation-only, and requires the shared market_regime_intelligence module in the corresponding Trade-Option-Bot VWAP LinReg20 V3 source release. No credentials, runtime data, captures or ledgers are published. Do not deploy this version over unrelated source changes without reviewing the dependency versions first.

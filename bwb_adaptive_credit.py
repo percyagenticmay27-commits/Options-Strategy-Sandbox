@@ -221,7 +221,7 @@ def _cycle(root, frames, now, calendar_status, management_frames, candidate_fn):
                 debit = total/D(units)
                 gain, loss, _ = payoff(evidence["strikes"], evidence["right"], -debit/100)
                 risk = loss+FEE_ROUND_TRIP
-                if (debit < 0 and debit <= D(evidence["net_debit_usd"]) and
+                if (debit < 0 and debit <= D(evidence["net_debit_usd"]) and debit <= D(prior["net_debit_usd"]) and
                     -debit-FEE_ROUND_TRIP >= max(MIN_NET_CREDIT, risk*MIN_CREDIT_TO_RISK) and
                     0 < risk <= MAX_RISK and D("2.60") <= MAX_PURCHASE):
                     pos = dict(id=f"{VERSION}-{day}-{symbol}", status="OPEN",

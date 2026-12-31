@@ -98,7 +98,7 @@ def run(root,frames,now,calendar_status='CLEAR',*,candidate_fn=candidate,
                         credit_ok=debit<0 and -debit-FEE_ROUND_TRIP>=max(MIN_NET_CREDIT,risk*MIN_CREDIT_TO_RISK)
                     if (credit_ok and paid<=MAX_PURCHASE and 0<risk<=MAX_RISK and
                         maxprofit-FEE_ROUND_TRIP>=max(D('20'),risk*D('.25')) and
-                        debit<=D(evidence['net_debit_usd'])):
+                        debit<=D(evidence['net_debit_usd']) and (not reversal or debit<=D(prior['net_debit_usd']))):
                         pos={'id':f'{strategy}-PAPER-{day}-{f["symbol"]}','status':'OPEN',
                              'symbol':f['symbol'],'opened_at':iso(now),
                              'right':evidence['right'],'direction':evidence['direction'],
@@ -115,6 +115,7 @@ def run(root,frames,now,calendar_status='CLEAR',*,candidate_fn=candidate,
                               ordinary_net_expiration_profit_usd=str(-debit-FEE_ROUND_TRIP),
                               peak_source=evidence.get('peak_source'),peak_reference=evidence.get('peak_reference'))
                         ledger['open'].append(pos);existing_today=True
+                        if reversal:ledger['pending'].clear()
                         new_events.append({'action':'PAPER_BUY','position_id':pos['id'],
                            'symbol':f['symbol'],'at':iso(now),'debit_usd':pos['opening_debit_usd'],
                            'purchase_amount_usd':pos['purchase_amount_usd'],

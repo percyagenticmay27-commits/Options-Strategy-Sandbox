@@ -106,6 +106,11 @@ async def collect(session):
             await refresh_reference(COHORT.parent,symbol,current,lambda name,args:call(session,name,args))
     except Exception:
         pass
+    try:
+        from market_regime_capture_v1 import mes_capture
+        mes_capture(ROOT,now=utc())
+    except Exception as exc:
+        atomic(ROOT/"state/market_regime_v1/mes_error_latest.json",{"at":utc().isoformat(),"status":"OBSERVATION_FAILED","reason":type(exc).__name__,"paper_only":True})
     return symbol,receipt,reports
 
 def auth_error(exc):

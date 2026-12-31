@@ -1,0 +1,6 @@
+# Market regime research V1 and BWB fast confirmation V1 (2026-12-30)
+
+Paper-only. Only qualifying Adaptive Credit and Reversal Credit BWB candidates get the dedicated exact-leg second quote request immediately after first qualification. Deadline five seconds, requested operational target 2–5 seconds. Require a newer fresh quote per leg, unchanged structure, current underlying references and no degradation of qualifying credit, risk/return gates; timeout/rejection is recorded and no new paper fill on stale evidence. Original debit BWB and ladder paths remain unchanged. Live provider latency is not guaranteed.
+
+Record per-strategy MES decisions and entries/outcomes; record sandbox option decisions and entries/outcomes. Use shared module in /home/tradebot/Trade-Option-Bot/src/option_bot/market_regime_intelligence.py (deploy together). Keep time CT, session minutes, ADX, CHOP, ATR, relative volume, EMA/VWAP structure, range widths and optional verified VIX/VIX1D. Historical winners and losers compared separately, no entry gate. Require adequate sample and independent validation before reviewing a gate. Missing data explicitly unavailable; no inferred VIX. Volume Profile Momentum V3 remains unchanged while range size relative to ATR and EMA breakout alignment are observed.
+Rollback checkpoint: backups/regime-bwb-fast-pre-v1-20261230/source.tar.gz.

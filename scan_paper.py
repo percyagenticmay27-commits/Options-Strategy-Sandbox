@@ -307,7 +307,9 @@ def execute_scan(root,now,snapshots,session,calendar,bwb_snapshots=None):
 
     reversal_frames=[{**f,'bwb_context':context_for(f,bwb_chosen or {},now,require_forward_target=False)}
                      for f in bwb_frames]
-    reversal=bwb_reversal_run(root,reversal_frames,now,management_frames=management)
+    fast=load(root/'state/bwb_credit_fast_confirmation_latest.json',{})
+    fast_current=(fast.get('status')=='EVALUATED' and fast.get('source_acquired_at')==(bwb_chosen or {}).get('generated_at_utc'))
+    reversal=load(root/'state/bwb_reversal_credit_paper_ledger.json',{}) if fast_current else bwb_reversal_run(root,reversal_frames,now,management_frames=management)
     report['bwb_reversal_credit']={'strategy':'BWB_REVERSAL_CREDIT_V1',
         'source_report':'state/bwb_reversal_credit_daily_evaluation.json',
         'evaluations':reversal['latest_evaluations'],
@@ -316,7 +318,7 @@ def execute_scan(root,now,snapshots,session,calendar,bwb_snapshots=None):
     # Independent adaptive credit BWB; failures remain isolated.
     try:
         from bwb_adaptive_credit import run as adaptive_run
-        adaptive = adaptive_run(root, deepcopy(reversal_frames), now,
+        adaptive = load(root/'state/bwb_adaptive_credit_paper_ledger.json',{}) if fast_current else adaptive_run(root, deepcopy(reversal_frames), now,
                                 management_frames=deepcopy(management))
         report['bwb_adaptive_credit'] = {
             'status':'EVALUATED', 'strategy':adaptive['strategy'],

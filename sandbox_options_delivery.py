@@ -388,7 +388,19 @@ class Worker:
                         credit_exit_shadow=credit_report,debit_vertical_short_strike_proximity_exit=proximity_report,
                         reason="INDEPENDENT_CREDIT_SHADOW_ONLY_OTHER_BOOKS_UNCHANGED")
                 document=await asyncio.wait_for(self.collect(ro),150)
-                return await self.recover(document,session)
+                # Perform the credit BWB candidate/confirmation before the slower full scan.
+                try:
+                    from bwb_fast_confirmation_v1 import execute as fast_bwb
+                    await fast_bwb(self.root,document,session,self.collector)
+                except Exception as exc:
+                    safe_write(self.state/"bwb_fast_error_latest.json",{"at":utc().isoformat(),"status":"FAST_CONFIRMATION_FAILED","reason":type(exc).__name__,"paper_only":True,"broker_submissions":0})
+                result=await self.recover(document,session)
+                try:
+                    from market_regime_capture_v1 import options_capture
+                    options_capture(self.root,document,utc(),result)
+                except Exception as exc:
+                    safe_write(self.state/"market_regime_error_latest.json",{"at":utc().isoformat(),"status":"OBSERVATION_FAILED","reason":type(exc).__name__,"paper_only":True})
+                return result
         except asyncio.CancelledError:raise
         except Exception as exc:
             if is_auth_error(exc):

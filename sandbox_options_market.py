@@ -29,6 +29,7 @@ class SandboxCollector(Collector):
         except Exception:
             bars=copy.deepcopy(self.bar_cache)
             errors.append({"symbol":"SPY","reason_code":"SIGNAL_HISTORY_REFRESH_FAILED"})
+        volatility=await self.volatility_context()
         contracts={}
         for symbol in ("SPX","XSP"):
             try:contracts[symbol]=await self.discover(symbol,day)
@@ -72,7 +73,7 @@ class SandboxCollector(Collector):
         now=self.clock()
         document={**FLAGS,"source":"ROBINHOOD_MCP_RESEARCH","research_only":True,
             "source_schema_version":"OPTION_RESEARCH_V2","generated_at_utc":now.isoformat(),
-            "symbols":{},"market_context":{"benchmark_bars":bars,"reference_quotes":refs},
+            "symbols":{},"regime_references":volatility,"market_context":{"benchmark_bars":bars,"reference_quotes":refs},
             "collection_events":errors}
         for symbol,items in selected.items():
             good=[{**r,"quote":quotes[r["instrument_id"]]} for r in items
